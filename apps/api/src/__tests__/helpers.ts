@@ -108,6 +108,8 @@ export function makeDbStub() {
 export interface BuildTestAppOptions {
   /** 注入 OCR 适配器（缺省时真实列表为空 → 使用 Mock） */
   ocrAdapters?: OcrAdapter[];
+  /** 注入 AI 适配器（缺省时无真实 Provider → Mock / 本地规则） */
+  aiAdapters?: import("../adapters/ai/types.js").AiAdapter[];
 }
 
 export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyInstance> {
@@ -124,6 +126,7 @@ export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyIn
     dbClient: makeDbStub(),
     dbReal: true,
     ocrAdapters: extra.ocrAdapters,
+    aiAdapters: extra.aiAdapters,
     questionStore: createMemoryQuestionStore(),
   };
   return buildApp(opts);

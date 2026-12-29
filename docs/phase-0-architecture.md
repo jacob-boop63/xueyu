@@ -485,3 +485,11 @@ GET  /api/v1/exports/:id  /  GET /api/v1/exports/:id/download → .docx 文件�
 - 缓存：以 `cacheKey = 模型::题号::题干::选项` 为键（内存哈希，采纳时写入）；`regenerate:true` 跳过缓存；题干/选项变化后自动失效。
 - 采纳写回题目并记 `AiEditLog`（`taskType=ANSWER_ANALYSIS`，`applied=true`）；放弃只记日志（`applied=false`），不改题目。
 - 数据最小化：发给模型的仅题干/选项/科目/题型/错因；不发送用户 id/邮箱/手机号；请求带 `store:false`。
+
+### ADR-09（阶段 6 追加）：在线 AI 文档调节
+- 文档模型：错题集 → `DocumentBlock[]`（`title` + 每题 7 个字段块 `q:<questionId>:<field>`）；文档快照整份存入 `DocumentBlock`（order=-1，format.kind=doc_snapshot），Prisma `DocumentBlock` 表已有 `collectionId/questionId/type/content/order/format` 字段，**无需新增迁移**。
+- 作用域：`collection`（整份）/ `question:<id>`（某题）/ `block:<id>`（某段落）；LLM 返回的 edits 只允许作用域内的 blockId，域外一律忽略。
+- 生成建议：有真实 AI（`AI_TASK_DOC_EDIT_PROVIDER`，缺省取第一个 Provider，可用 `AI_PROVIDER=mock` 强制模拟）→ 调 LLM 返回 `{summary, edits:[{blockId, content}]}`；失败/非 JSON/未配置 → 本地规则编辑器兜底（标题改名、统一题号、去答案、精简解析、按知识点分组），结果**明确标注 mode=mock + warnings**。
+- **不无确认覆盖**：propose 只写 `AiEditLog(applied=false)` 并返回 diff；用户点「应用」后 apply 才写回题目字段 + 快照 + `version+1` + `applied=true`。
+- 撤销/重做：`undo` 恢复 before 快照（`applied=false, undone=true`）；`redo` 重新应用 after 快照；已应用不能重复 apply（409）。
+- 版本记录：`GET /collections/:id/doc/versions`（AiEditLog 投影：instruction/scope/applied/undone/baseVersion/createdAt/provider）。

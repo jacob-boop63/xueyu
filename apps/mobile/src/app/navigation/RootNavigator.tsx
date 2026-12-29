@@ -12,6 +12,7 @@ import { CropCorrectionScreen } from "../../features/mistakes/screens/CropCorrec
 import { QuestionConfirmScreen } from "../../features/mistakes/screens/QuestionConfirmScreen.js";
 import { CollectionsScreen } from "../../features/mistakes/screens/CollectionsScreen.js";
 import { QuestionDetailScreen } from "../../features/mistakes/screens/QuestionDetailScreen.js";
+import { DocumentEditorScreen } from "../../features/mistakes/screens/DocumentEditorScreen.js";
 import { MODULE_REGISTRY } from "./moduleRegistry.js";
 import type { RootStackParamList } from "./types.js";
 
@@ -28,6 +29,7 @@ const SCREEN_COMPONENTS: Record<string, React.ComponentType<any>> = {
   MistakesConfirm: QuestionConfirmScreen,
   MistakesCollections: CollectionsScreen,
   MistakesQuestionDetail: QuestionDetailScreen,
+  MistakesDocumentEditor: DocumentEditorScreen,
 };
 
 export function RootNavigator() {

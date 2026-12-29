@@ -208,6 +208,15 @@ export function CollectionsScreen({ navigation }: Props) {
           ))}
         </ScrollView>
 
+        {activeId ? (
+          <PrimaryButton
+            title="AI 文档调节（整份/某题/某段）"
+            variant="ghost"
+            onPress={() => navigation.navigate("MistakesDocumentEditor", { collectionId: activeId })}
+            style={{ marginBottom: spacing.md }}
+          />
+        ) : null}
+
         {/* 工具条：分组 / 排序 / 新建 */}
         <View style={styles.toolbar}>
           <Pressable style={[styles.toolBtn, groupBy === "none" ? styles.toolOn : null]} onPress={() => setGroupBy("none")}>

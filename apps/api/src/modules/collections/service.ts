@@ -78,7 +78,18 @@ export interface QuestionStore {
     diff: unknown[];
     applied: boolean;
     provider: string | null;
-  }): Promise<void>;
+    baseVersion?: number;
+    model?: string | null;
+    durationMs?: number | null;
+    /** 仅当调用方需要拿到日志 id（文档调节）时使用 */
+    id?: string;
+  }): Promise<AiEditLogRecord | void>;
+  listAiLogs?(collectionId: string, userId: string): Promise<AiEditLogRecord[]>;
+  findAiLog?(id: string): Promise<AiEditLogRecord | null>;
+  updateAiLog?(id: string, patch: { applied?: boolean; undone?: boolean }): Promise<AiEditLogRecord | void>;
+  /** 整集文档快照（before/after/版本）整体写入 / 读取（文档调节的版本快照存储） */
+  saveDocSnapshot?(collectionId: string, snapshot: { blocks: unknown[]; title: string }): Promise<void>;
+  loadDocSnapshot?(collectionId: string): Promise<{ blocks: unknown[]; title: string } | null>;
 }
 
 export type SaveQuestionResult =
@@ -327,9 +338,28 @@ export function findDuplicateHints(
 }
 
 /** 内存实现（测试 / 无 DB 冒烟） */
+export interface AiEditLogRecord {
+  id: string;
+  collectionId: string;
+  userId: string;
+  taskType: "ANSWER_ANALYSIS" | "DOC_EDIT";
+  scope: string;
+  instruction: string;
+  before: unknown;
+  after: unknown;
+  diff: unknown[];
+  applied: boolean;
+  undone?: boolean;
+  baseVersion: number;
+  provider: string | null;
+  model?: string | null;
+  durationMs?: number | null;
+  createdAt: Date;
+}
+
 export type MemoryQuestionStore = QuestionStore & {
   latestAiLog: { questionId: string; before: QuestionRecord } | null;
-  aiLogs: Array<{ id: string; createdAt: Date } & Record<string, unknown>>;
+  aiLogs: Array<AiEditLogRecord>;
   getCollections: () => Map<string, CollectionRecord>;
   getQuestions: () => Map<string, QuestionRecord>;
 };
@@ -339,8 +369,9 @@ export function createMemoryQuestionStore(): MemoryQuestionStore {
   const questions = new Map<string, QuestionRecord>();
   const extra = {
     latestAiLog: null as { questionId: string; before: QuestionRecord } | null,
-    aiLogs: [] as Array<{ id: string; createdAt: Date } & Record<string, unknown>>,
+    aiLogs: [] as AiEditLogRecord[],
     aiInputHashes: new Map<string, string>(),
+    docSnapshots: new Map<string, { blocks: unknown[]; title: string }>(),
   };
 
   return {
@@ -433,8 +464,33 @@ export function createMemoryQuestionStore(): MemoryQuestionStore {
       );
     },
     async appendAiLog(data) {
-      const log = { id: `ailog_${randomUUID().slice(0, 8)}`, createdAt: new Date(), ...data };
+      const log: AiEditLogRecord = {
+        id: data.id ?? `ailog_${randomUUID().slice(0, 8)}`,
+        createdAt: new Date(),
+        baseVersion: 1,
+        ...data,
+      };
       extra.aiLogs.push(log);
+      return log;
+    },
+    async listAiLogs(collectionId, userId) {
+      return extra.aiLogs
+        .filter((l) => l.collectionId === collectionId && l.userId === userId && l.taskType === "DOC_EDIT")
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    },
+    async findAiLog(id) {
+      return extra.aiLogs.find((l) => l.id === id) ?? null;
+    },
+    async updateAiLog(id, patch) {
+      const log = extra.aiLogs.find((l) => l.id === id);
+      if (log) Object.assign(log, patch);
+      return log;
+    },
+    async saveDocSnapshot(collectionId, snapshot) {
+      extra.docSnapshots.set(collectionId, snapshot);
+    },
+    async loadDocSnapshot(collectionId) {
+      return extra.docSnapshots.get(collectionId) ?? null;
     },
     getAiInputHash(questionId) {
       return extra.aiInputHashes.get(questionId) ?? null;

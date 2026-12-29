@@ -4,6 +4,7 @@ import { filesRoutes } from "./files/routes.js";
 import { ocrRoutes } from "./ocr/routes.js";
 import { collectionsRoutes } from "./collections/routes.js";
 import { aiRoutes } from "./ai/routes.js";
+import { documentsRoutes } from "./documents/routes.js";
 
 /**
  * 学习模块注册表（扩展点）。
@@ -35,6 +36,7 @@ const MODULES: LearningModuleRegistration[] = [
   { name: "ocr", prefix: "/ocr", register: ocrRoutes },
   { name: "collections", prefix: "", register: collectionsRoutes },
   { name: "ai", prefix: "", register: aiRoutes },
+  { name: "documents", prefix: "", register: documentsRoutes },
 ];
 
 export async function registerModules(app: FastifyInstance): Promise<void> {

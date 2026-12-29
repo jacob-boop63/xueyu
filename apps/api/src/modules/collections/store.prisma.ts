@@ -45,6 +45,44 @@ function toRecord(r: RawQuestion): QuestionRecord {
   };
 }
 
+function toAiLog(row: {
+  id: string;
+  collectionId: string;
+  userId: string;
+  taskType: string;
+  scope: string;
+  instruction: string;
+  before: unknown;
+  after: unknown;
+  diff: unknown;
+  applied: boolean;
+  undone: boolean;
+  baseVersion: number;
+  provider: string | null;
+  model: string | null;
+  durationMs: number | null;
+  createdAt: Date;
+}) {
+  return {
+    id: row.id,
+    collectionId: row.collectionId,
+    userId: row.userId,
+    taskType: row.taskType as "ANSWER_ANALYSIS" | "DOC_EDIT",
+    scope: row.scope,
+    instruction: row.instruction,
+    before: row.before,
+    after: row.after,
+    diff: (row.diff as unknown[]) ?? [],
+    applied: row.applied,
+    undone: row.undone,
+    baseVersion: row.baseVersion,
+    provider: row.provider,
+    model: row.model,
+    durationMs: row.durationMs,
+    createdAt: row.createdAt,
+  };
+}
+
 function toCollection(c: {
   id: string;
   userId: string;
@@ -175,8 +213,9 @@ export function createPrismaQuestionStore(prisma: PrismaClient): QuestionStore {
       aiInputHashes.set(questionId, hash);
     },
     async appendAiLog(data) {
-      await prisma.aiEditLog.create({
+      const row = await prisma.aiEditLog.create({
         data: {
+          ...(data.id ? { id: data.id } : {}),
           collectionId: data.collectionId,
           userId: data.userId,
           taskType: data.taskType,
@@ -186,10 +225,65 @@ export function createPrismaQuestionStore(prisma: PrismaClient): QuestionStore {
           after: data.after as never,
           diff: data.diff as never,
           applied: data.applied,
-          baseVersion: 1,
+          baseVersion: data.baseVersion ?? 1,
           provider: data.provider,
+          model: data.model ?? null,
+          durationMs: data.durationMs ?? null,
         },
       });
+      return toAiLog(row);
+    },
+    async listAiLogs(collectionId, userId) {
+      const rows = await prisma.aiEditLog.findMany({
+        where: { collectionId, userId, taskType: "DOC_EDIT" },
+        orderBy: { createdAt: "asc" },
+      });
+      return rows.map(toAiLog);
+    },
+    async findAiLog(id) {
+      const row = await prisma.aiEditLog.findUnique({ where: { id } });
+      return row ? toAiLog(row) : null;
+    },
+    async updateAiLog(id, patch) {
+      const row = await prisma.aiEditLog.update({ where: { id }, data: patch });
+      return toAiLog(row);
+    },
+    async saveDocSnapshot(collectionId, snapshot) {
+      // 用 DocumentBlock 表保存整集文档快照：每集一个元块 type=TITLE（文档标题）+ 每个块一行
+      // 简化：快照作为一条 JSON 存在 DocumentBlock（questionId=null, type=TITLE, order=-1）的 format 字段
+      const existing = await prisma.documentBlock.findMany({
+        where: { collectionId, questionId: null, order: -1 },
+      });
+      const payload = JSON.stringify(snapshot);
+      if (existing.length > 0) {
+        await prisma.documentBlock.update({
+          where: { id: existing[0]!.id },
+          data: { content: payload, format: { kind: "doc_snapshot" } as never },
+        });
+      } else {
+        await prisma.documentBlock.create({
+          data: {
+            collectionId,
+            questionId: null,
+            type: "TITLE",
+            content: payload,
+            order: -1,
+            format: { kind: "doc_snapshot" } as never,
+          },
+        });
+      }
+    },
+    async loadDocSnapshot(collectionId) {
+      const row = await prisma.documentBlock.findFirst({
+        where: { collectionId, questionId: null, order: -1 },
+        orderBy: { createdAt: "desc" },
+      });
+      if (!row) return null;
+      try {
+        return JSON.parse(row.content) as { blocks: unknown[]; title: string };
+      } catch {
+        return null;
+      }
     },
     async listQuestionsSince(userId, since) {
       const list = await prisma.question.findMany({
