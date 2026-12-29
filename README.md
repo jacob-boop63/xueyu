@@ -130,7 +130,7 @@ curl http://localhost:3000/health
 
 ## 6. 生产部署（云服务器 + Docker Compose + Caddy）
 
-> 逐步手册（含「无域名先用 IP 内测」「有域名切 HTTPS」两阶段）：见 `docs/deploy-cloud-server.md`。
+> 逐步手册：`docs/deploy-baby-steps.md`（零基础保姆级：买服务器 → 粘贴命令 → 重新打包 → 手机安装）；`docs/deploy-cloud-server.md`（更全的运维与 HTTPS 升级）。
 
 1. 准备一台云服务器，安装 Docker / Docker Compose，域名 A 记录指向服务器。
 2. 拉取代码，`cp .env.example .env`，修改：
