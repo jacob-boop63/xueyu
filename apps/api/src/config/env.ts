@@ -8,6 +8,7 @@ import { z } from "zod";
  *   例如 AI_1_NAME=deepseek-main, AI_1_BASE_URL=..., AI_1_API_KEY=..., AI_1_MODEL=...
  *   OCR_1_NAME=qwen-ocr, OCR_1_BASE_URL=..., OCR_1_API_KEY=..., OCR_1_MODEL=...
  *   以及 AI_2_* / OCR_2_* ... 用于「不同场景调用不同模型」。
+ *   说明：DeepSeek 的 chat 模型实测支持图片输入（返回带坐标文本块），可作为 OCR_2_* 的 Provider。
  */
 
 const ENV_SCHEMA = z.object({

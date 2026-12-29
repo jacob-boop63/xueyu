@@ -107,6 +107,14 @@ curl http://localhost:3000/health
   OCR_1_MODEL=qwen-vl-ocr
   ```
 - 需要多模型时追加 `AI_2_*` / `OCR_2_*`，并用 `*_TASK_*_PROVIDER` 指定场景。
+- **OCR 也可直接用 DeepSeek 视觉**（实测 `deepseek-chat` 接受图片输入并返回带坐标文本块）：
+  ```bash
+  OCR_2_NAME=deepseek-vision
+  OCR_2_BASE_URL=https://api.deepseek.com
+  OCR_2_API_KEY=sk-你的key
+  OCR_2_MODEL=deepseek-chat
+  OCR_2_TIMEOUT_MS=60000
+  ```
 
 ---
 
