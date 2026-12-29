@@ -42,6 +42,13 @@ jobs:
         working-directory: .
         run: npm ci --no-audit --no-fund
 
+      - name: Write mobile .env (inlined at bundle time)
+        env:
+          EXPO_PUBLIC_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_API_BASE_URL || 'https://api.example.com' }}
+        run: |
+          printf 'EXPO_PUBLIC_API_BASE_URL=%s\n' "$EXPO_PUBLIC_API_BASE_URL" > .env
+          echo "EXPO_PUBLIC_API_BASE_URL is set (length: ${#EXPO_PUBLIC_API_BASE_URL})"
+
       - name: Expo prebuild (android)
         env:
           EXPO_PUBLIC_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_API_BASE_URL || 'https://api.example.com' }}
@@ -78,7 +85,16 @@ jobs:
 
       - name: Gradle assembleRelease
         working-directory: apps/mobile/android
-        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+        env:
+          # Metro 打包（createBundleReleaseJsAndAssets）在 Gradle 内部执行，这里必须再次提供，
+          # 否则只写在 prebuild 步骤会导致 APK 回落为 http://localhost:3000
+          EXPO_PUBLIC_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_API_BASE_URL || 'https://api.example.com' }}
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          chmod +x gradlew
+          # 默认 org.gradle.jvmargs=-Xmx2048m 在 CI 上偏紧，适度提高到 3g（避免 OOM 误杀）
+          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m/' gradle.properties
+          ./gradlew assembleRelease --no-daemon
 
       - name: Collect APK
         run: |

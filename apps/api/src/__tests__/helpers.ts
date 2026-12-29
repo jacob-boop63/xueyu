@@ -111,13 +111,27 @@ export interface BuildTestAppOptions {
   ocrAdapters?: OcrAdapter[];
   /** 注入 AI 适配器（缺省时无真实 Provider → Mock / 本地规则） */
   aiAdapters?: import("../adapters/ai/types.js").AiAdapter[];
+  /**
+   * 是否允许使用 process.env 里的真实 AI/OCR 配置（仅 E2E 冒烟用）。
+   * 默认 false：强制 AI_PROVIDER=mock / OCR_PROVIDER=mock，
+   * 否则 @prisma/client 导入时会把仓库根 .env 读进 process.env，单测会误调真实模型。
+   */
+  useRealProvidersFromEnv?: boolean;
 }
 
 export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyInstance> {
   // 始终继承 process.env（可含真实 AI/OCR 配置，用于 E2E 冒烟）；显式覆盖测试专用值。
   // 单元测试通过 extra.ocrAdapters / extra.aiAdapters 注入假适配器，因此不会触网。
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (!extra.useRealProvidersFromEnv) {
+    // 默认清掉本机 .env 带来的 AI_*/OCR_* Provider 配置（@prisma/client 导入时会读 .env），
+    // 让单测只依赖显式注入的假适配器；需要真实联调时传 useRealProvidersFromEnv: true。
+    for (const k of Object.keys(env)) {
+      if (/^(AI_|OCR_)/.test(k) && !k.startsWith("AI_DOC")) delete env[k];
+    }
+  }
   const config = loadConfig({
-    ...process.env,
+    ...env,
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     JWT_SECRET: "test-secret-for-vitest-only-0000",
