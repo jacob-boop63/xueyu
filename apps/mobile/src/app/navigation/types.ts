@@ -23,6 +23,8 @@ export type RootStackParamList = {
     localUri: string;
     questions: DetectedQuestion[];
     rawText: string;
+    /** OCR 文本块 id → 文本（按题裁剪用） */
+    rawBlocks?: Record<string, string>;
     mode: AiMode;
     provider: string;
   };

@@ -1,0 +1,84 @@
+# 学屿 Android 安装包构建（GitHub Actions + Expo prebuild + Gradle）
+#
+# 用法：
+#   1) 推送代码到 GitHub 仓库
+#   2) 在仓库 Settings → Secrets and variables → Actions 添加：
+#        EXPO_PUBLIC_API_BASE_URL  生产 API 地址（https://api.你的域名）
+#        ANDROID_KEYSTORE_BASE64   （可选）发布签名 keystore 的 base64；不填时用 debug 签名（仅内测，不可上架）
+#        ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
+#   3) Actions 页面手动运行 "build-android"（push 到 main 且改动 mobile/shared 时也会触发）
+#   4) 下载产物：Artifacts → xueyu-android-apk
+name: build-android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - "packages/shared/**"
+      - ".github/workflows/build-android.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies (monorepo)
+        working-directory: .
+        run: npm ci --no-audit --no-fund
+
+      - name: Expo prebuild (android)
+        env:
+          EXPO_PUBLIC_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_API_BASE_URL || 'https://api.example.com' }}
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Configure release signing (optional)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/xueyu-release.keystore
+          cat >> android/gradle.properties <<PROPS
+          XUEYU_UPLOAD_STORE_FILE=xueyu-release.keystore
+          XUEYU_UPLOAD_KEY_ALIAS=$ANDROID_KEY_ALIAS
+          XUEYU_UPLOAD_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD
+          XUEYU_UPLOAD_KEY_PASSWORD=$ANDROID_KEY_PASSWORD
+          PROPS
+          python3 scripts/patch-release-signing.py
+
+      - name: Gradle assembleRelease
+        working-directory: apps/mobile/android
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+
+      - name: Collect APK
+        run: |
+          mkdir -p artifacts
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk artifacts/xueyu-android.apk
+          else
+            cp android/app/build/outputs/apk/release/app-release-unsigned.apk artifacts/xueyu-android.apk
+          fi
+          ls -la artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xueyu-android-apk
+          path: apps/mobile/artifacts/xueyu-android.apk

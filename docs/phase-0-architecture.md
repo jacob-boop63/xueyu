@@ -500,3 +500,9 @@ GET  /api/v1/exports/:id  /  GET /api/v1/exports/:id/download → .docx 文件�
 - 存储：导出文件写私有桶 `exports/<userId>/<jobId>.docx`；下载走 5 分钟预签名 URL，归属校验（越权 404）。
 - 任务记录：`ExportJob`（PENDING→PROCESSING→SUCCEEDED/FAILED + errorMessage + fileId）。失败返回 502 `EXPORT_FAILED` 并带 job 信息；界面明确提示错误。
 - 移动端：`ExportScreen` 模板/选项选择 + 导出前内容摘要预览 → 导出 → `expo-file-system` 下载 → 系统分享面板（保存到文件/发送）；历史记录可重新下载。
+
+### ADR-11（阶段 8 追加）：离线同步、安全测试与打包策略
+- 离线修改：移动端 `pendingQueue.ts` 入队（AsyncStorage），下拉刷新时先 `/sync/push` 再 `/sync/pull`；删除类变更不自动推送（避免离线误删）。
+- 安全测试：`security.test.ts` 覆盖 日志脱敏（top-level + nested redact）、响应无密钥/base64、未知异常 500 无堆栈、越权 404、上传类型白名单、AI 适配器按模式构造。
+- 打包：Expo 纯托管（不提交 android/ios 目录）；`expo prebuild` 由 CI/本地按需生成；GitHub Actions `build-android.yml` 产出 APK；另提供 `eas.json`。为纯托管构建移除未使用的 react-native-svg/gesture-handler/reanimated（框选覆盖层改用 RN View 实现）。
+- 验收：`docs/acceptance.md` 逐条对应 12 项验收标准，标明已验证/未验证项。

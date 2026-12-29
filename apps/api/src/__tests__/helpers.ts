@@ -114,7 +114,10 @@ export interface BuildTestAppOptions {
 }
 
 export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyInstance> {
+  // 始终继承 process.env（可含真实 AI/OCR 配置，用于 E2E 冒烟）；显式覆盖测试专用值。
+  // 单元测试通过 extra.ocrAdapters / extra.aiAdapters 注入假适配器，因此不会触网。
   const config = loadConfig({
+    ...process.env,
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     JWT_SECRET: "test-secret-for-vitest-only-0000",

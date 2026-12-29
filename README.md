@@ -163,6 +163,32 @@ curl http://localhost:3000/health
 
 ---
 
+## 7.1 移动端打包（Android 安装包）
+
+本仓库不提交生成本地原生工程（`apps/mobile/android` 已被 gitignore），按需生成：
+
+**方式 A：GitHub Actions（推荐，零本地环境）**
+1. 推送仓库到 GitHub，在 Settings → Secrets 添加 `EXPO_PUBLIC_API_BASE_URL`（生产 https 地址）；如需发布签名，再加 `ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD`（不填则 debug 签名，仅内测）。
+2. Actions → `build-android` → Run workflow，完成后下载 Artifacts `xueyu-android-apk`。
+
+**方式 B：本地构建（需 JDK 17 + Android SDK）**
+```bash
+cd apps/mobile
+cp .env.example .env          # EXPO_PUBLIC_API_BASE_URL
+npx expo prebuild --platform android --clean
+cd android && ./gradlew assembleRelease
+# 产物：android/app/build/outputs/apk/release/app-release.apk
+```
+
+**方式 C：EAS 云构建（需 Expo 账户）**
+```bash
+cd apps/mobile
+npx eas-cli login
+npx eas-cli build -p android --profile preview   # 出 APK（eas.json 已配置）
+npx eas-cli build -p ios --profile production    # iOS 需 Apple 开发者签名
+```
+> 构建前请确保 `API_BASE_URL` 为 https（生产环境启动校验会拒绝 http）。
+
 ## 8. 已知限制
 
 - **去手写不承诺 100% 自动**：MVP = 印刷体 OCR + 人工擦除/裁剪 + AI 整理题干。
@@ -182,4 +208,4 @@ curl http://localhost:3000/health
 - [x] 阶段 5：AI Service（DeepSeek/OpenAI 兼容 + Mock 多组、JSON 结构化校验、重试与降级标注、缓存键）、答案解析生成/采纳（可编辑）/放弃（AiEditLog）、移动端题目详情页
 - [x] 阶段 6：AI 文档调节（作用域：整份/某题/某段落；DeepSeek 返回 JSON edits + 本地规则兜底；diff 预览 → 确认应用；撤销/重做；版本记录来自 AiEditLog）
 - [x] 阶段 7：Word 导出（docx 四模板 FULL/STEM_ONLY/Q_AND_ANALYSIS/BY_KNOWLEDGE、选项含原图/错因/标签、导出任务 ExportJob、S3 私有桶 + 5 分钟签名下载、移动端预览/导出/分享/记录）
-- [ ] 阶段 8：测试、错误处理、部署文档、验收清单
+- [x] 阶段 8：安全基线测试、离线同步队列、验收清单（`docs/acceptance.md`）、Android 构建流水线（GitHub Actions + EAS）、部署文档

@@ -1,16 +1,14 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
   Image,
   PanResponder,
-  Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from "react-native";
-import Svg, { Rect } from "react-native-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -30,36 +28,41 @@ import { getFileUrl } from "../api/mistakesApi.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesCropCorrection">;
+type DragMode = "move" | "se";
 
-/** 框选校正页：自动检测 + 人工校正（拖拽/缩放/新增/删除/合并/改题号） */
+/**
+ * 框选校正页（阶段 3 + 阶段 8 无第三方原生依赖实现）：
+ * 自动检测 + 人工校正：拖拽移动、右下角缩放、新增、删除、合并到上一题、题号可编辑。
+ * 裁剪框用 RN 原生 View 叠加（归一化坐标 → 画布像素），不依赖 react-native-svg（保持 Expo 纯托管构建）。
+ */
 export function CropCorrectionScreen({ route, navigation }: Props) {
   const { fileId, localUri } = route.params;
 
-  // 图片远程签名地址（候选裁剪的坐标基于它）+ 本地压缩图地址（离线展示）
   const [remoteUri, setRemoteUri] = useState<string | null>(null);
-  const [srcError, setSrcError] = useState<string | null>(null);
-
+  const [srcNote, setSrcNote] = useState<string | null>(null);
   const [ocr, setOcr] = useState<OcrResult | null>(null);
   const [regions, setRegions] = useState<EditableQuestionRegion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [aspect, setAspect] = useState(0.75); // 高/宽，图片加载后修正
-
+  const [aspect, setAspect] = useState(0.75);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [canvasH, setCanvasH] = useState(240);
 
-  // 画布尺寸（宽度按屏幕定，高度由图片比例决定）
   const screenW = Dimensions.get("window").width;
   const canvasW = screenW - spacing.lg * 2;
-  const canvasH = Math.min(Math.round(canvasW * aspect), Dimensions.get("window").height * 0.58);
 
-  /** 拉取远程图地址（失败时仍可用本地图显示，OCR 走服务器不受影响） */
+  useEffect(() => {
+    const maxH = Dimensions.get("window").height * 0.58;
+    setCanvasH(Math.max(120, Math.min(Math.round(canvasW * aspect), Math.round(maxH))));
+  }, [aspect, canvasW]);
+
+  /** 拉远程签名图（失败时用本地压缩图显示；OCR 走服务器不受影响） */
   const loadRemoteUri = useCallback(async () => {
     try {
       const { url } = await getFileUrl(fileId);
       setRemoteUri(url);
     } catch {
-      // 本地图兜底展示
-      setSrcError("无法获取原图地址，暂用本地图片显示（裁剪坐标仍以服务器图片为准）");
+      setSrcNote("无法获取原图地址，暂用本地图片显示（裁剪坐标以服务器图片为准）");
     }
   }, [fileId]);
 
@@ -88,60 +91,62 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     }
   }, [fileId]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     void loadRemoteUri();
     void loadOcr();
   }, [loadRemoteUri, loadOcr]);
 
-  // ---- 拖拽/缩放交互 ----
-  // 用 ref 保存手势开始时的快照，避免闭包读到旧 state
-  const dragRef = useRef<{
-    regionId: string;
-    mode: "move" | "se";
-    startBox: EditableQuestionRegion["bbox"];
-    startX: number;
-    startY: number;
-  } | null>(null);
+  // ---- 拖拽/缩放：每个框一个 PanResponder（用 ref 取最新回调，避免闭包过期） ----
+  const dragRef = useRef<{ regionId: string; mode: DragMode } | null>(null);
 
-  const panResponder = useMemo(
-    () =>
+  const handlersRef = useRef<{
+    start: (regionId: string, mode: DragMode) => void;
+    move: (dx: number, dy: number) => void;
+    end: () => void;
+  }>({ start: () => undefined, move: () => undefined, end: () => undefined });
+
+  handlersRef.current = {
+    start: (regionId, mode) => {
+      dragRef.current = { regionId, mode };
+      setSelectedId(regionId);
+    },
+    move: (dx, dy) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const ddx = dx / canvasW;
+      const ddy = dy / canvasH;
+      setRegions((prev) =>
+        prev.map((r) => {
+          if (r.id !== d.regionId) return r;
+          const bbox = d.mode === "move" ? moveBox(r.bbox, ddx, ddy) : resizeBoxByHandle(r.bbox, "se", ddx, ddy);
+          return { ...r, bbox, edited: true };
+        }),
+      );
+    },
+    end: () => {
+      dragRef.current = null;
+    },
+  };
+
+  /** 为每个框造一个 PanResponder：拖动框体（move）/ 拖动右下角手柄（se） */
+  const makeResponder = useMemo(
+    () => (regionId: string, mode: DragMode) =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => dragRef.current !== null,
-        onMoveShouldSetPanResponder: () => dragRef.current !== null,
-        onPanResponderMove: (_evt, gesture) => {
-          const d = dragRef.current;
-          if (!d) return;
-          const dx = gesture.dx / canvasW;
-          const dy = gesture.dy / canvasH;
-          setRegions((prev) =>
-            prev.map((r) => {
-              if (r.id !== d.regionId) return r;
-              const bbox =
-                d.mode === "move"
-                  ? moveBox(d.startBox, dx, dy)
-                  : resizeBoxByHandle(d.startBox, "se", dx, dy);
-              return { ...r, bbox, edited: true };
-            }),
-          );
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          handlersRef.current.start(regionId, mode);
         },
-        onPanResponderRelease: () => {
-          dragRef.current = null;
+        onPanResponderMove: (_e, g) => {
+          handlersRef.current.move(g.dx, g.dy);
         },
-        onPanResponderTerminate: () => {
-          dragRef.current = null;
-        },
+        onPanResponderRelease: () => handlersRef.current.end(),
+        onPanResponderTerminate: () => handlersRef.current.end(),
       }),
-    [canvasW, canvasH],
+    [],
   );
 
-  const beginDrag = useCallback((regionId: string, mode: "move" | "se") => {
-    const r = regions.find((x) => x.id === regionId);
-    if (!r) return;
-    dragRef.current = { regionId, mode, startBox: r.bbox, startX: 0, startY: 0 };
-    setSelectedId(regionId);
-  }, [regions]);
-
-  /** 把检测结果 + 用户校正后的区域合并成「最终题目区域」交给确认页 */
+  /** 下一步：把（可能人工改过的）区域和题号交给确认页 */
   const onSubmit = useCallback(() => {
     if (regions.length === 0) {
       setError("至少保留一个裁剪框才能继续");
@@ -155,11 +160,14 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
       confidence: r.confidence,
       blockIds: r.blockIds,
     }));
+    const rawBlocks: Record<string, string> = {};
+    for (const b of ocr?.blocks ?? []) rawBlocks[b.id] = b.text;
     navigation.navigate("MistakesConfirm", {
       fileId,
       localUri,
       questions,
       rawText: ocr?.rawText ?? "",
+      rawBlocks,
       mode: ocr?.mode ?? "mock",
       provider: ocr?.provider ?? "mock",
     });
@@ -169,13 +177,13 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
 
   return (
     <SafeAreaView style={styles.flex} edges={["bottom"]}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         {ocr ? <ModeBanner mode={ocr.mode} provider={ocr.provider} warnings={ocr.warnings} /> : null}
         {error ? <ErrorBanner message={error} onRetry={() => void loadOcr()} /> : null}
-        {srcError ? <ErrorBanner message={srcError} /> : null}
+        {srcNote ? <ErrorBanner message={srcNote} /> : null}
 
-        {/* 图片 + 裁剪框叠加层 */}
-        <View style={[styles.canvas, { width: canvasW, height: canvasH }]} {...panResponder.panHandlers}>
+        {/* 图片 + 裁剪框叠加层（纯 View，无 SVG 依赖） */}
+        <View style={[styles.canvas, { width: canvasW, height: canvasH }]}>
           <Image
             source={{ uri: remoteUri ?? localUri }}
             style={StyleSheet.absoluteFill}
@@ -185,57 +193,39 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
               if (width && height) setAspect(height / width);
             }}
           />
-          {/* 用 SVG 叠一层，坐标按归一化换算到画布像素 */}
-          <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-            {regions.map((r) => {
-              const isSel = r.id === selectedId;
-              const x = r.bbox.x * canvasW;
-              const y = r.bbox.y * canvasH;
-              const w = r.bbox.width * canvasW;
-              const h = r.bbox.height * canvasH;
-              return (
-                <Rect
-                  key={r.id}
-                  x={x}
-                  y={y}
-                  width={w}
-                  height={h}
-                  stroke={isSel ? colors.primary : colors.warning}
-                  strokeWidth={isSel ? 3 : 2}
-                  fill={isSel ? "rgba(47,107,255,0.12)" : "rgba(245,158,11,0.08)"}
-                />
-              );
-            })}
-          </Svg>
-
-          {/* 触摸层：选中 / 拖拽 / 缩放手柄 */}
           {regions.map((r) => {
+            const isSel = r.id === selectedId;
             const x = r.bbox.x * canvasW;
             const y = r.bbox.y * canvasH;
-            const w = r.bbox.width * canvasW;
-            const h = r.bbox.height * canvasH;
-            const isSel = r.id === selectedId;
+            const w = Math.max(4, r.bbox.width * canvasW);
+            const h = Math.max(4, r.bbox.height * canvasH);
             return (
-              <React.Fragment key={r.id}>
-                <Pressable
-                  onPressIn={() => beginDrag(r.id, "move")}
-                  onPress={() => setSelectedId(r.id)}
-                  style={[styles.hit, { left: x, top: y, width: w, height: h }]}
+              <View key={r.id} style={StyleSheet.absoluteFill} pointerEvents="box-none">
+                <View
+                  {...makeResponder(r.id, "move").panHandlers}
+                  style={[
+                    styles.box,
+                    {
+                      left: x,
+                      top: y,
+                      width: w,
+                      height: h,
+                      borderColor: isSel ? colors.primary : colors.warning,
+                      backgroundColor: isSel ? "rgba(47,107,255,0.14)" : "rgba(245,158,11,0.10)",
+                    },
+                  ]}
                 >
-                  <View style={styles.boxLabel}>
-                    <AppText variant="caption" color="#fff" numberOfLines={1}>
-                      {r.questionNumber || "未编号"}
-                    </AppText>
+                  <View style={[styles.boxLabel, { backgroundColor: isSel ? colors.primary : colors.warning }]}>
+                    <AppText variant="caption" color="#fff" numberOfLines={1}>{r.questionNumber || "未编号"}</AppText>
                   </View>
-                </Pressable>
+                </View>
                 {isSel ? (
                   <View
-                    onStartShouldSetResponder={() => true}
-                    onResponderGrant={() => beginDrag(r.id, "se")}
+                    {...makeResponder(r.id, "se").panHandlers}
                     style={[styles.handle, { left: x + w - 14, top: y + h - 14 }]}
                   />
                 ) : null}
-              </React.Fragment>
+              </View>
             );
           })}
 
@@ -255,9 +245,7 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
               style={styles.input}
               value={selected.questionNumber}
               placeholder="如 1、(2)、①、第3题"
-              onChangeText={(text) =>
-                setRegions((prev) => prev.map((r) => (r.id === selected.id ? { ...r, questionNumber: text, edited: true } : r)))
-              }
+              onChangeText={(text) => setRegions((prev) => prev.map((r) => (r.id === selected.id ? { ...r, questionNumber: text, edited: true } : r)))}
             />
             <View style={styles.row}>
               <PrimaryButton
@@ -328,9 +316,7 @@ function ModeBanner({ mode, provider, warnings }: { mode: string; provider: stri
         {isMock ? `模拟结果（未配置真实 OCR Provider：${provider}）` : `真实识别 · ${provider}`}
       </AppText>
       {warnings.length > 0 ? (
-        <AppText variant="caption" color={colors.textSecondary} numberOfLines={2}>
-          {warnings[0]}
-        </AppText>
+        <AppText variant="caption" color={colors.textSecondary} numberOfLines={2}>{warnings[0]}</AppText>
       ) : null}
     </View>
   );
@@ -342,19 +328,12 @@ const styles = StyleSheet.create({
   banner: { borderRadius: radius.sm, padding: spacing.md, marginBottom: spacing.md },
   bannerMock: { backgroundColor: "#FEF3C7" },
   bannerReal: { backgroundColor: "#D1FAE5" },
-  canvas: {
-    alignSelf: "center",
-    backgroundColor: "#111827",
-    borderRadius: radius.md,
-    overflow: "hidden",
-    marginBottom: spacing.md,
-  },
-  hit: { position: "absolute", borderWidth: 0 },
+  canvas: { alignSelf: "center", backgroundColor: "#111827", borderRadius: radius.md, overflow: "hidden", marginBottom: spacing.md },
+  box: { position: "absolute", borderWidth: 2, borderRadius: 4 },
   boxLabel: {
     position: "absolute",
-    left: 0,
+    left: -2,
     top: -18,
-    backgroundColor: colors.primary,
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 4,
@@ -362,9 +341,9 @@ const styles = StyleSheet.create({
   },
   handle: {
     position: "absolute",
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: colors.primary,
     borderWidth: 3,
     borderColor: "#fff",
@@ -390,6 +369,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     marginTop: spacing.xs,
     marginBottom: spacing.sm,
+    backgroundColor: colors.surface,
   },
   row: { flexDirection: "row", gap: spacing.md, marginTop: spacing.sm },
   halfBtn: { flex: 1 },

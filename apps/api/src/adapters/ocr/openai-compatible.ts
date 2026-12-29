@@ -39,9 +39,10 @@ export interface OpenAiCompatibleOcrOptions {
 
 /** 发给模型的系统提示（只给必要说明，不携带用户身份） */
 function buildPrompt(language: string): string {
+  // 注意：DeepSeek/OpenAI 启用 response_format=json_object 时要求提示词里必须出现 "json" 字样
   return [
-    `你是 OCR 引擎。请识别图片中的全部文字，并按「文本行」返回 JSON 数组，不要输出任何解释。`,
-    `输出格式（严格 JSON）：`,
+    `你是 OCR 引擎。请识别图片中的全部文字，并只输出一个 json 对象（不要输出任何解释）。`,
+    `输出格式（严格 json）：`,
     `{"blocks":[{"text":"识别到的文本（保持原样，包含题号/选项字母）","bbox":[x0,y0,x1,y1],"confidence":0.95}]}`,
     `说明：bbox 使用相对图片宽高的归一化坐标，取值 0~100 的百分比（x 向右、y 向下，x1>=x0、y1>=y0）。`,
     `保留数学符号/公式的原始写法；一行一个块；按阅读顺序从上到下、从左到右输出。`,
@@ -89,11 +90,11 @@ export class OpenAiCompatibleOcrAdapter implements OcrAdapter {
       },
     ];
 
+    // 注意：不传 temperature（DeepSeek 推理模型会 400：「temperature does not support 0」；其他兼容端点缺省即可）
     const baseParams = {
       model: this.opts.model,
       messages,
       max_tokens: this.opts.maxTokens ?? 4096,
-      temperature: 0,
       store: false, // 不启用第三方数据留存（ADR-06）
     };
 
@@ -108,11 +109,15 @@ export class OpenAiCompatibleOcrAdapter implements OcrAdapter {
       // 部分模型不支持 response_format：仅当错误是 400 类参数错误时，去掉 json 模式重试一次
       const status = (err as { status?: number }).status;
       if (useJsonMode && status === 400) {
-        completion = await this.client.chat.completions.create(
-          baseParams as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
-        );
+        try {
+          completion = await this.client.chat.completions.create(
+            baseParams as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+          );
+        } catch (err2) {
+          throw annotateProviderError(err2);
+        }
       } else {
-        throw err;
+        throw annotateProviderError(err);
       }
     }
 
@@ -133,6 +138,15 @@ export class OpenAiCompatibleOcrAdapter implements OcrAdapter {
       warnings,
     };
   }
+}
+
+/** 只给错误附加状态码/错误码（不带上游返回的原文，避免敏感内容进日志/响应） */
+function annotateProviderError(err: unknown): unknown {
+  if (err && typeof err === "object") {
+    const e = err as { status?: number; code?: string; name?: string; error?: { code?: string } };
+    return { name: e.name ?? "ProviderError", status: e.status ?? e.error?.code, code: e.code };
+  }
+  return err;
 }
 
 /**

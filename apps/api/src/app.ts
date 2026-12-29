@@ -56,12 +56,21 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     logger: {
       level: config.logLevel,
       // 数据安全基线：日志中出现的敏感字段一律脱敏，绝不落盘明文
+      // pino redact 语义：顶部字段要写裸名；"*.password" 只匹配嵌套一层
       redact: {
         paths: [
           "authorization",
           "headers.authorization",
           "cookie",
           "req.headers.authorization",
+          "password",
+          "passwordHash",
+          "apiKey",
+          "api_key",
+          "secret",
+          "token",
+          "accessKey",
+          "secretKey",
           "*.password",
           "*.passwordHash",
           "*.apiKey",

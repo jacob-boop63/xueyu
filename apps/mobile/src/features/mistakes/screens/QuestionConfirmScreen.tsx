@@ -26,6 +26,13 @@ import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesConfirm">;
 
+/** 收集某道题对应的 OCR 文本块（由框选校正传入的 blockIds 决定；没有则退回整页原文） */
+function blocksTextFor(question: { blockIds: string[] }, rawBlocks?: Record<string, string>): string {
+  if (!rawBlocks) return "";
+  const picked = question.blockIds.map((id) => rawBlocks[id]).filter((t): t is string => Boolean(t));
+  return picked.join("\n");
+}
+
 /** 把 OCR 原文拆成题目/选项的简化草稿（用户必须确认，不做不可逆的自动整理） */
 function draftFromOcr(rawText: string, questionNumber: string): { stem: string; options: QuestionOption[] } {
   const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -49,7 +56,7 @@ function draftFromOcr(rawText: string, questionNumber: string): { stem: string; 
 }
 
 export function QuestionConfirmScreen({ route, navigation }: Props) {
-  const { fileId, localUri, questions, rawText, mode, provider } = route.params;
+  const { fileId, localUri, questions, rawText, rawBlocks, mode, provider } = route.params;
 
   const [idx, setIdx] = useState(0);
   /** 已成功保存的题目下标（多题批量保存时避免重复保存） */
@@ -57,7 +64,14 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
   const q0 = questions[0]!;
 
   // ---- 表单状态（进入可编辑确认页，用户确认后才保存） ----
-  const draft = useMemo(() => draftFromOcr(rawText, q0.questionNumber), [rawText, q0.questionNumber]);
+  // 每道题优先用自己裁剪框内的 OCR 文本块；没有 block 信息时退回整页原文（多题时会重复，用户需编辑）
+  const scopedTextFor = (question: { blockIds: string[]; questionNumber: string }) => {
+    const scoped = blocksTextFor(question, rawBlocks);
+    if (scoped) return scoped;
+    if (rawText) return rawText;
+    return "";
+  };
+  const draft = useMemo(() => draftFromOcr(scopedTextFor(q0), q0.questionNumber), [rawText, rawBlocks, q0.questionNumber]);
   const [questionNumber, setQuestionNumber] = useState(q0.questionNumber);
   const [stem, setStem] = useState(draft.stem);
   const [optionsText, setOptionsText] = useState(draft.options.join("\n"));

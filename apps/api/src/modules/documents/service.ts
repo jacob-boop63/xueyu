@@ -92,7 +92,23 @@ export class DocumentService {
       try {
         const after = await this.callLlm(adapter, snapshot, scope, input.instruction, scoped);
         if (after) {
-          result = {
+          // 若模型返回「无法执行 / 无修改」但本地规则能确定性处理（如 统一题号/去答案/精简解析/标题改名），
+          // 用本地规则兜底并明确标注（仍不自动应用，用户确认后才生效）
+          const llmMadeChange = JSON.stringify(after.snapshot.blocks) !== JSON.stringify(snapshot.blocks);
+          if (!llmMadeChange) {
+            const local = runLocalInstruction(snapshot, input.instruction, scoped);
+            const localChanged = JSON.stringify(local.snapshot.blocks) !== JSON.stringify(snapshot.blocks);
+            if (local.rule && localChanged) {
+              result = {
+                after: local.snapshot,
+                summary: `${local.summary}（模型未做修改，改用本地规则兜底）`,
+                mode: "mock",
+                provider: "local-rule",
+                warnings: [`模型未产生修改（${after.summary.slice(0, 60)}），已用本地规则兜底，请核对后再应用`],
+              };
+            }
+          }
+          if (!result) result = {
             after: after.snapshot,
             summary: after.summary,
             mode: "real",
@@ -200,12 +216,15 @@ export class DocumentService {
       blocks: inScopeBlocks.map((b) => ({ blockId: b.id, type: b.type, label: labelOf(b.type), content: b.content })),
     };
     const system = [
-      "你是错题集文档编辑助手。根据用户指令，只允许修改作用域内的文档块，返回 JSON。",
+      "你是错题集文档编辑助手。根据用户指令，只允许修改作用域内的文档块，返回 json 对象。",
       `输出格式：{"summary":"一句话说明改了什么","edits":[{"blockId":"要修改的块id","content":"修改后的完整文本"}]}`,
       `规则：`,
       `- 只能使用输入里给出的 blockId；不修改的块不要输出；不要输出新增/删除块。`,
       `- content 是修改后的完整内容（不是 diff、不是片段）。`,
       `- 保持学科严谨，不改动题目题干中的事实条件，除非指令明确要求。`,
+      `- 字段含义：STEM=题干、OPTIONS=选项、ANSWER=答案、ANALYSIS=解析、KNOWLEDGE_POINTS=知识点、ERROR_REASON=错因、TAGS=标签、TITLE=文档标题。`,
+      `- 「去掉答案」= 把 ANSWER 块的 content 改成空字符串（edits 里给 {"blockId":"...","content":""}）。`,
+      `- 块已经有题号前缀时才能统一；「按知识点分组」在不新增块的前提下只排顺序。`,
       `- 若指令与文档无关或无法修改，返回 {"summary":"无法执行：原因","edits":[]}。`,
     ].join("\n");
     const taskInput: AiTaskInput = {
