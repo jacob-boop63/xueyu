@@ -17,6 +17,7 @@ export type RootStackParamList = {
   MistakesCollections: undefined;
   MistakesQuestionDetail: { questionId: string };
   MistakesDocumentEditor: { collectionId: string };
+  MistakesExport: { collectionId: string };
   MistakesConfirm: {
     fileId: string;
     localUri: string;

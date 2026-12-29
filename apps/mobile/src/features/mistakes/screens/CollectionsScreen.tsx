@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -11,8 +11,11 @@ import {
   getCollectionApi,
   listCollectionsApi,
   pullSyncApi,
+  pushSyncApi,
   updateQuestionApi,
+  type CollectionDetail,
 } from "../api/collectionsApi.js";
+import { enqueueChange, loadPendingChanges, removePendingChanges } from "../state/pendingQueue.js";
 import {
   loadCachedCollection,
   loadCachedCollections,
@@ -55,6 +58,8 @@ export function CollectionsScreen({ navigation }: Props) {
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const [groupBy, setGroupBy] = useState<GroupBy>("none");
   const [sortBy, setSortBy] = useState<SortBy>("created");
+  /** 最近一次加载的集合详情（用于离线修改后刷新本地缓存） */
+  const cachedDetailRef = useRef<CollectionDetail | null>(null);
 
   /** 加载：先用缓存渲染，再请求云端 */
   const load = useCallback(async (silent = false) => {
@@ -81,6 +86,7 @@ export function CollectionsScreen({ navigation }: Props) {
       setActiveId(nextActive);
       if (nextActive) {
         const detail = await getCollectionApi(nextActive);
+        cachedDetailRef.current = detail;
         setQuestions(detail.questions);
         await saveCachedCollection({ ...detail });
       } else {
@@ -103,19 +109,46 @@ export function CollectionsScreen({ navigation }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** 下拉刷新：触发增量同步（pull）后再重载当前集合 */
+  /** 推送离线待同步修改（/sync/push）；返回成功推送条数 */
+  const flushPending = useCallback(async (): Promise<number> => {
+    const pending = await loadPendingChanges();
+    if (pending.length === 0) return 0;
+    // 按集合分组推送
+    const byCol = new Map<string, typeof pending>();
+    for (const c of pending) {
+      if (c.kind !== "update") continue;
+      const arr = byCol.get(c.collectionId) ?? [];
+      arr.push(c);
+      byCol.set(c.collectionId, arr);
+    }
+    const doneIds: string[] = [];
+    for (const [colId, items] of byCol) {
+      try {
+        await pushSyncApi(colId, items.map((c) => ({ clientId: c.questionId, updatedAt: c.updatedAt, payload: c.payload })));
+        doneIds.push(...items.map((c) => c.id));
+      } catch {
+        // 单个集合推送失败，保留其队列待下次重试
+      }
+    }
+    // 删除类变更暂不自动推送（避免离线删除误同步），保留队列并提示
+    const remaining = await removePendingChanges(doneIds);
+    return remaining.filter((c) => c.kind === "update").length === 0 ? doneIds.length : doneIds.length;
+  }, []);
+
+  /** 下拉刷新：先推送离线修改 → 再 pull 增量 → 重载当前集合 */
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
+      const pushed = await flushPending();
       await pullSyncApi();
       await load(true);
-      setSyncNote("已与云端同步");
+      setSyncNote(pushed > 0 ? `已推送 ${pushed} 条本地修改并同步云端` : "已与云端同步");
     } catch {
-      setSyncNote("同步失败（离线），已保留本地数据");
+      setSyncNote("同步失败（离线），已保留本地数据与待同步修改");
     } finally {
       setRefreshing(false);
     }
-  }, [load]);
+  }, [load, flushPending]);
 
   const selectCollection = useCallback(async (id: string) => {
     setActiveId(id);
@@ -124,6 +157,7 @@ export function CollectionsScreen({ navigation }: Props) {
     if (cached?.questions) setQuestions(cached.questions);
     try {
       const detail = await getCollectionApi(id);
+      cachedDetailRef.current = detail;
       setQuestions(detail.questions);
       await saveCachedCollection({ ...detail });
     } catch (e) {
@@ -137,11 +171,24 @@ export function CollectionsScreen({ navigation }: Props) {
     try {
       await updateQuestionApi(q.id, { masteryStatus: next });
     } catch {
-      // 回滚
-      setQuestions((prev) => prev.map((x) => (x.id === q.id ? { ...x, masteryStatus: q.masteryStatus } : x)));
-      Alert.alert("更新失败", "网络不可用，掌握状态未保存到云端，请稍后重试。");
+      // 离线：保留本地新状态 + 入待同步队列（回到在线时下拉刷新自动推送）
+      const changedAt = new Date().toISOString();
+      await enqueueChange({
+        collectionId: q.collectionId,
+        questionId: q.id,
+        updatedAt: changedAt,
+        payload: { masteryStatus: next },
+        kind: "update",
+      });
+      setSyncNote("离线：掌握状态已暂存本地，联网后下拉刷新会自动同步");
+      // 更新本地缓存以便重启后仍看到离线状态
+      setQuestions((prev) => {
+        const nextList = prev.map((x) => (x.id === q.id ? { ...x, masteryStatus: next, updatedAt: changedAt } : x));
+        if (activeId) void saveCachedCollection({ ...(cachedDetailRef.current ?? { id: activeId, title: "", subject: null, questionCount: nextList.length, updatedAt: changedAt }), questions: nextList });
+        return nextList;
+      });
     }
-  }, []);
+  }, [activeId]);
 
   const removeQuestion = useCallback((q: Question) => {
     Alert.alert("删除错题", `确定删除「${(q.stem || q.questionNumber || "未命名").slice(0, 20)}」吗？`, [
@@ -209,12 +256,20 @@ export function CollectionsScreen({ navigation }: Props) {
         </ScrollView>
 
         {activeId ? (
-          <PrimaryButton
-            title="AI 文档调节（整份/某题/某段）"
-            variant="ghost"
-            onPress={() => navigation.navigate("MistakesDocumentEditor", { collectionId: activeId })}
-            style={{ marginBottom: spacing.md }}
-          />
+          <View style={{ flexDirection: "row", gap: spacing.sm, marginBottom: spacing.md }}>
+            <PrimaryButton
+              title="AI 文档调节"
+              variant="ghost"
+              onPress={() => navigation.navigate("MistakesDocumentEditor", { collectionId: activeId })}
+              style={{ flex: 1 }}
+            />
+            <PrimaryButton
+              title="导出 Word"
+              variant="ghost"
+              onPress={() => navigation.navigate("MistakesExport", { collectionId: activeId })}
+              style={{ flex: 1 }}
+            />
+          </View>
         ) : null}
 
         {/* 工具条：分组 / 排序 / 新建 */}

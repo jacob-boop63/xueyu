@@ -28,6 +28,7 @@ export const MODULE_REGISTRY: ModuleRouteMeta[] = [
       { name: "MistakesCollections", title: "错题集" },
       { name: "MistakesQuestionDetail", title: "题目详情" },
       { name: "MistakesDocumentEditor", title: "文档调节" },
+      { name: "MistakesExport", title: "导出 Word" },
     ],
   },
 ];

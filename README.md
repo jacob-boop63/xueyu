@@ -181,5 +181,5 @@ curl http://localhost:3000/health
 - [x] 阶段 4：题目编辑确认页（可编辑结构化字段）、错题集 CRUD、去重（题干相似度阈值 0.82，命中返回 409 + duplicates 由用户选合并/跳过/仍保存）、合并重复题、云端同步（pull 增量 / push LWW）
 - [x] 阶段 5：AI Service（DeepSeek/OpenAI 兼容 + Mock 多组、JSON 结构化校验、重试与降级标注、缓存键）、答案解析生成/采纳（可编辑）/放弃（AiEditLog）、移动端题目详情页
 - [x] 阶段 6：AI 文档调节（作用域：整份/某题/某段落；DeepSeek 返回 JSON edits + 本地规则兜底；diff 预览 → 确认应用；撤销/重做；版本记录来自 AiEditLog）
-- [ ] 阶段 7：Word 导出、分享、导出记录
+- [x] 阶段 7：Word 导出（docx 四模板 FULL/STEM_ONLY/Q_AND_ANALYSIS/BY_KNOWLEDGE、选项含原图/错因/标签、导出任务 ExportJob、S3 私有桶 + 5 分钟签名下载、移动端预览/导出/分享/记录）
 - [ ] 阶段 8：测试、错误处理、部署文档、验收清单

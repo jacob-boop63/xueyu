@@ -106,4 +106,12 @@ export function pullSyncApi(since?: string): Promise<{
   return apiRequest(`/api/v1/sync/pull${qs}`);
 }
 
+/** 云端同步：推送本地修改（LWW，按 updatedAt 取新） */
+export function pushSyncApi(
+  collectionId: string,
+  items: Array<{ clientId: string; updatedAt: string; payload: Record<string, unknown> }>,
+): Promise<{ applied: number; conflicts: Array<{ clientId: string; keptServer: true }> }> {
+  return apiRequest(`/api/v1/sync/push`, { method: "POST", body: { collectionId, items } });
+}
+
 export type { ExportRequestInput };

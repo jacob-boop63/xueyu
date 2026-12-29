@@ -6,6 +6,7 @@ import type { DbLike } from "../lib/prisma.js";
 import type { OcrAdapter } from "../adapters/ocr/types.js";
 import type { QuestionStore } from "../modules/collections/service.js";
 import type { AiAdapter } from "../adapters/ai/types.js";
+import type { ExportJobStore } from "../modules/export/service.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -32,6 +33,8 @@ declare module "fastify" {
     questionStoreMode?: "memory" | "prisma";
     /** 可注入：AI 适配器列表（测试/无 Key 冒烟用） */
     aiAdapters?: AiAdapter[];
+    /** 可注入：导出任务存储（测试/无 DB 冒烟用；默认 Prisma） */
+    exportJobStore?: ExportJobStore;
   }
 }
 

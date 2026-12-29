@@ -6,6 +6,7 @@ import type { FileStore } from "../modules/files/service.js";
 import type { StorageAdapter } from "../adapters/storage/types.js";
 import type { OcrAdapter } from "../adapters/ocr/types.js";
 import { createMemoryQuestionStore } from "../modules/collections/service.js";
+import { createMemoryExportJobStore } from "../modules/export/service.js";
 
 /** 内存用户存储：每个测试独立，避免污染 */
 export function makeUserStore() {
@@ -128,6 +129,7 @@ export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyIn
     ocrAdapters: extra.ocrAdapters,
     aiAdapters: extra.aiAdapters,
     questionStore: createMemoryQuestionStore(),
+    exportJobStore: createMemoryExportJobStore(),
   };
   return buildApp(opts);
 }

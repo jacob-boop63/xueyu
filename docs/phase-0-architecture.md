@@ -493,3 +493,10 @@ GET  /api/v1/exports/:id  /  GET /api/v1/exports/:id/download → .docx 文件�
 - **不无确认覆盖**：propose 只写 `AiEditLog(applied=false)` 并返回 diff；用户点「应用」后 apply 才写回题目字段 + 快照 + `version+1` + `applied=true`。
 - 撤销/重做：`undo` 恢复 before 快照（`applied=false, undone=true`）；`redo` 重新应用 after 快照；已应用不能重复 apply（409）。
 - 版本记录：`GET /collections/:id/doc/versions`（AiEditLog 投影：instruction/scope/applied/undone/baseVersion/createdAt/provider）。
+
+### ADR-10（阶段 7 追加）：Word 导出
+- 生成：`docx` 库（服务端）生成 `.docx`；模板 FULL / STEM_ONLY / Q_AND_ANALYSIS / BY_KNOWLEDGE；选项 includeAnswer / includeAnalysis / includeOriginalImage / includeKnowledgePoints / includeErrorReason / includeTags；文档含标题、生成时间、题号、题干、选项、答案、解析、知识点、错因、标签。
+- 原图：`includeOriginalImage=true` 时按 `sourceImageId` 从对象存储取图并用 `ImageRun` 嵌入（图片读取失败不阻断导出）。
+- 存储：导出文件写私有桶 `exports/<userId>/<jobId>.docx`；下载走 5 分钟预签名 URL，归属校验（越权 404）。
+- 任务记录：`ExportJob`（PENDING→PROCESSING→SUCCEEDED/FAILED + errorMessage + fileId）。失败返回 502 `EXPORT_FAILED` 并带 job 信息；界面明确提示错误。
+- 移动端：`ExportScreen` 模板/选项选择 + 导出前内容摘要预览 → 导出 → `expo-file-system` 下载 → 系统分享面板（保存到文件/发送）；历史记录可重新下载。
