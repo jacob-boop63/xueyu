@@ -1,125 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { buildApp, type BuildAppOptions } from "../app.js";
+import { buildTestApp, makeStorage, multipartBody, PNG_HEADER, registerUser, seedImage } from "./helpers.js";
 import { loadConfig } from "../config/env.js";
-import type { UserRecord } from "../modules/auth/service.js";
-import type { FileStore } from "../modules/files/service.js";
-import type { StorageAdapter } from "../adapters/storage/types.js";
-
-/** 内存用户存储：每个测试独立，避免污染 */
-function makeUserStore() {
-  const map = new Map<string, UserRecord>();
-  let seq = 0;
-  return {
-    async findByEmail(email: string) {
-      for (const u of map.values()) if (u.email === email) return u;
-      return null;
-    },
-    async findByPhone(phone: string) {
-      for (const u of map.values()) if (u.phone === phone) return u;
-      return null;
-    },
-    async findById(id: string) {
-      return map.get(id) ?? null;
-    },
-    async create(data: { email: string | null; phone: string | null; passwordHash: string; displayName: string }) {
-      seq += 1;
-      const rec: UserRecord = { id: `u_${seq}`, createdAt: new Date(), ...data };
-      map.set(rec.id, rec);
-      return rec;
-    },
-  };
-}
-
-/** 内存对象存储：不访问 S3 */
-function makeStorage(): StorageAdapter & { objects: Map<string, Buffer> } {
-  const objects = new Map<string, Buffer>();
-  return {
-    name: "memory-test",
-    objects,
-    async healthy() {
-      return true;
-    },
-    async presignPut(key: string) {
-      return `https://storage.test/put/${key}?sig=test`;
-    },
-    async presignGet(key: string) {
-      return `https://storage.test/get/${key}?sig=test`;
-    },
-    async putObject(key: string, body: Buffer) {
-      objects.set(key, body);
-    },
-    async getObject(key: string) {
-      const b = objects.get(key);
-      if (!b) throw new Error("not found");
-      return b;
-    },
-    async deleteObject(key: string) {
-      objects.delete(key);
-    },
-  };
-}
-
-/** 内存文件元数据存储 */
-function makeFileStore(): FileStore {
-  const map = new Map<string, import("../modules/files/service.js").FileRecord>();
-  let seq = 0;
-  return {
-    async create(data) {
-      seq += 1;
-      const rec = {
-        id: `file_${seq}`,
-        ...data,
-        width: data.width ?? null,
-        height: data.height ?? null,
-        ownerType: data.ownerType ?? "QUESTION",
-        checksum: null,
-        createdAt: new Date(),
-      };
-      map.set(rec.id, rec);
-      return rec;
-    },
-    async findById(id) {
-      return map.get(id) ?? null;
-    },
-    async deleteById(id) {
-      map.delete(id);
-    },
-    async updateMeta(id, meta) {
-      const cur = map.get(id)!;
-      const next = { ...cur, ...meta };
-      map.set(id, next);
-      return next;
-    },
-  };
-}
-
-/** 数据库桩：让 /health 不走真实 Prisma（测试环境没装库） */
-function makeDbStub() {
-  return {
-    async $queryRaw() {
-      return [{ "?column?": 1 }];
-    },
-    async $disconnect() {},
-  };
-}
-
-function buildTestApp(): Promise<FastifyInstance> {
-  const config = loadConfig({
-    NODE_ENV: "test",
-    LOG_LEVEL: "silent",
-    JWT_SECRET: "test-secret-for-vitest-only-0000",
-  });
-  const opts: BuildAppOptions = {
-    config,
-    userStore: makeUserStore(),
-    storage: makeStorage(),
-    fileStore: makeFileStore(),
-    dbClient: makeDbStub(),
-    dbReal: true,
-  };
-  return buildApp(opts);
-}
 
 describe("学屿 API 基础能力（阶段 1）", () => {
   let app: FastifyInstance;
@@ -429,6 +311,19 @@ describe("环境变量校验（数据安全基线）", () => {
         AI_1_BASE_URL: "https://api.deepseek.com",
       }),
     ).toThrow(/配置不完整/);
+  });
+
+  it("OCR_n_LOW_DETAIL=true 解析为 lowDetail（速度优先开关）", () => {
+    const cfg = loadConfig({
+      OCR_1_NAME: "qwen-ocr",
+      OCR_1_BASE_URL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      OCR_1_API_KEY: "sk-test-placeholder",
+      OCR_1_MODEL: "qwen-vl-ocr",
+      OCR_1_LOW_DETAIL: "true",
+      OCR_1_TIMEOUT_MS: "15000",
+    });
+    expect(cfg.ocrProviders[0]!.lowDetail).toBe(true);
+    expect(cfg.ocrProviders[0]!.timeoutMs).toBe(15000);
   });
 
   it("S3_FORCE_PATH_STYLE=false 正确解析为 false（不被 coerce 成 true）", () => {

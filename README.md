@@ -150,6 +150,7 @@ curl http://localhost:3000/health
 - **文件**：`apps/api/src/modules/files`（预签名直传 + multipart 直传 + confirm + 签名读取 + 删除；魔数校验、大小限制、归属校验）。
 - **共享层**：`packages/shared/src/question-number/detector.ts`（多格式题号检测，可单测）、`types/`、`schemas/`。
 - **适配器**：`apps/api/src/adapters/{ocr,ai,storage,export}` 统一接口，Provider 可替换。
+  - OCR 多组 Provider：`OCR_1_*`、`OCR_2_*`…（OpenAI 兼容视觉模型，如 qwen-vl-ocr / glm-4v-plus / doubao-vision / siliconflow 视觉模型），`/api/v1/ocr/recognize` 返回 `mode: "real" | "mock"`，失败自动重试 1 次后降级 Mock 并带 warnings（界面明确标注「模拟结果」）。
 - **数据库迁移**：`apps/api/prisma/migrations` 可追加，schema 保持向后兼容。
 
 ---
@@ -168,7 +169,7 @@ curl http://localhost:3000/health
 - [x] 阶段 0：架构、目录、依赖、数据模型、部署方案与 ADR
 - [x] 阶段 1：Monorepo / 后端骨架 / Prisma 迁移 / Docker / `/health` / README
 - [x] 阶段 2：认证（JWT/邮箱/手机号+密码）、文件上传（预签名/直传/魔数校验/越权 404）、S3 适配器、移动端 Expo 骨架（登录/注册/拍摄选图/压缩/上传进度/弱网队列）
-- [ ] 阶段 3：OCR Service、题号检测、框选校正页
+- [x] 阶段 3：OCR Service（多组第三方视觉 Provider + Mock、超时重试降级、耗时统计）、题号检测接口、移动端框选校正页（拖拽/缩放/新增/删除/合并/题号可编辑）
 - [ ] 阶段 4：题目编辑、错题集合并、去重、云端同步
 - [ ] 阶段 5：AI Service、答案解析、Mock
 - [ ] 阶段 6：AI 文档调节、diff、版本撤销

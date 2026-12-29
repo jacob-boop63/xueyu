@@ -12,6 +12,7 @@ import {
   explainPermissionsOnce,
 } from "../state/permissions.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesCapture">;
 
@@ -22,7 +23,7 @@ type Props = NativeStackScreenProps<RootStackParamList, "MistakesCapture">;
  * - 失败可单张重试 / 全部重试；弱网下任务保留在本地队列，重启 App 后仍可恢复
  * 阶段 3 会把 done 的 fileId 交给 OCR 与框选校正页。
  */
-export function CaptureScreen(_props: Props) {
+export function CaptureScreen({ navigation }: Props) {
   const { items, restored, enqueue, uploadAllPending, retry, remove } = useUploadQueue();
   // 用 ref 读取最新队列，保证连续多选时每张的 localId 都能拿到最新值
   const itemsRef = useRef(items);
@@ -69,6 +70,14 @@ export function CaptureScreen(_props: Props) {
     await handleAssets(res.assets.map((a) => ({ uri: a.uri, width: a.width, height: a.height })));
   }, [handleAssets]);
 
+  /** 进入框选校正：对每个已上传完成的图片进行 OCR 与人工校正（逐张） */
+  const startCorrection = useCallback(() => {
+    const done = itemsRef.current.filter((i) => i.status === "done" && i.fileId);
+    if (done.length === 0) return;
+    const first = done[0]!;
+    navigation.navigate("MistakesCropCorrection", { fileId: first.fileId!, localUri: first.localUri });
+  }, [navigation]);
+
   const pendingCount = items.filter((i) => i.status === "pending" || i.status === "failed").length;
   const doneCount = items.filter((i) => i.status === "done").length;
 
@@ -76,6 +85,13 @@ export function CaptureScreen(_props: Props) {
     <SafeAreaView style={styles.safe} edges={["bottom"]}>
       <View style={styles.topBar}>
         <AppText variant="body">已上传 {doneCount}</AppText>
+        {doneCount > 0 ? (
+          <PrimaryButton
+            title="去识别并校正"
+            onPress={startCorrection}
+            style={styles.smallBtn}
+          />
+        ) : null}
         {pendingCount > 0 ? (
           <PrimaryButton
             title={`重试全部（${pendingCount}）`}

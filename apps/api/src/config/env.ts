@@ -50,7 +50,7 @@ const ENV_SCHEMA = z.object({
   OCR_PROVIDER: z.string().default("auto"),
 });
 
-export type ProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number };
+export type ProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number; lowDetail?: boolean };
 export type AiProviderConfig = ProviderConfig;
 export type OcrProviderConfig = ProviderConfig;
 
@@ -82,7 +82,7 @@ export interface AppConfig {
 export function collectNumberedProviders(prefix: "AI" | "OCR", env: Record<string, string | undefined>): ProviderConfig[] {
   const out: ProviderConfig[] = [];
   const idxSet = new Set<number>();
-  const re = new RegExp(`^${prefix}_(\\d+)_(NAME|BASE_URL|API_KEY|MODEL|TIMEOUT_MS)$`);
+  const re = new RegExp(`^${prefix}_(\\d+)_(NAME|BASE_URL|API_KEY|MODEL|TIMEOUT_MS|LOW_DETAIL)$`);
   for (const key of Object.keys(env)) {
     const m = re.exec(key);
     if (m && env[key] !== undefined && env[key] !== "") idxSet.add(Number(m[1]));
@@ -104,6 +104,7 @@ export function collectNumberedProviders(prefix: "AI" | "OCR", env: Record<strin
       apiKey,
       model,
       timeoutMs: timeoutRaw ? Number(timeoutRaw) : undefined,
+      lowDetail: env[`${prefix}_${i}_LOW_DETAIL`] === "true",
     });
   }
   return out;

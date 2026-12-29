@@ -12,6 +12,7 @@ import { getPrismaClient, type DbLike } from "./lib/prisma.js";
 import type { StorageAdapter } from "./adapters/storage/types.js";
 import type { AuthUserStore } from "./modules/auth/store.types.js";
 import type { FileStore } from "./modules/files/service.js";
+import type { OcrAdapter } from "./adapters/ocr/types.js";
 import { S3StorageAdapter } from "./adapters/storage/s3.js";
 
 export interface BuildAppOptions {
@@ -26,8 +27,8 @@ export interface BuildAppOptions {
   dbClient?: DbLike;
   /** 数据库是否真实可用（false 时 /health 把 database 标为 skipped） */
   dbReal?: boolean;
-  /** 可选：只注册部分模块（预留，暂未使用） */
-  disableRequestLogging?: boolean;
+  /** 测试 / 无 Key 冒烟：注入 OCR 适配器列表 */
+  ocrAdapters?: OcrAdapter[];
 }
 
 /**
@@ -83,6 +84,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   if (opts.storage) app.decorate("storageAdapter", opts.storage);
   if (opts.fileStore) app.decorate("fileStore", opts.fileStore);
   if (opts.fileStore) app.decorate("fileStoreMode", "memory");
+  if (opts.ocrAdapters) app.decorate("ocrAdapters", opts.ocrAdapters);
   if (opts.dbClient) {
     app.decorate("dbClient", opts.dbClient);
     app.decorate("dbReal", opts.dbReal ?? false);

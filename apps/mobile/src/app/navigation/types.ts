@@ -1,4 +1,5 @@
 import type { NavigatorScreenParams } from "@react-navigation/native";
+import type { AiMode, DetectedQuestion } from "@xueyu/shared";
 
 /**
  * 根导航参数表。
@@ -12,6 +13,15 @@ export type RootStackParamList = {
   // ---- 学习模块：错题集（首个模块） ----
   Home: undefined;
   MistakesCapture: undefined;
+  MistakesCropCorrection: { fileId: string; localUri: string };
+  MistakesConfirm: {
+    fileId: string;
+    localUri: string;
+    questions: DetectedQuestion[];
+    rawText: string;
+    mode: AiMode;
+    provider: string;
+  };
 };
 
 export type RootStackParams = NavigatorScreenParams<RootStackParamList>;

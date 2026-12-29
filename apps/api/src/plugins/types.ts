@@ -3,6 +3,7 @@ import type { AuthUserStore } from "../modules/auth/store.types.js";
 import type { StorageAdapter } from "../adapters/storage/types.js";
 import type { FileStore } from "../modules/files/service.js";
 import type { DbLike } from "../lib/prisma.js";
+import type { OcrAdapter } from "../adapters/ocr/types.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -21,6 +22,8 @@ declare module "fastify" {
     dbClient?: DbLike;
     /** 数据库是否为真实连接（false 时 /health 标记 database=skipped） */
     dbReal?: boolean;
+    /** 可注入：OCR 适配器列表（测试/无 Key 冒烟用） */
+    ocrAdapters?: OcrAdapter[];
   }
 }
 

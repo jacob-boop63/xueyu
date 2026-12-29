@@ -8,6 +8,8 @@ import { LoginScreen } from "../../features/auth/screens/LoginScreen.js";
 import { RegisterScreen } from "../../features/auth/screens/RegisterScreen.js";
 import { MistakesHomeScreen } from "../../features/mistakes/screens/MistakesHomeScreen.js";
 import { CaptureScreen } from "../../features/mistakes/screens/CaptureScreen.js";
+import { CropCorrectionScreen } from "../../features/mistakes/screens/CropCorrectionScreen.js";
+import { QuestionConfirmScreen } from "../../features/mistakes/screens/QuestionConfirmScreen.js";
 import { MODULE_REGISTRY } from "./moduleRegistry.js";
 import type { RootStackParamList } from "./types.js";
 
@@ -20,6 +22,8 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const SCREEN_COMPONENTS: Record<string, React.ComponentType<any>> = {
   Home: MistakesHomeScreen,
   MistakesCapture: CaptureScreen,
+  MistakesCropCorrection: CropCorrectionScreen,
+  MistakesConfirm: QuestionConfirmScreen,
 };
 
 export function RootNavigator() {
