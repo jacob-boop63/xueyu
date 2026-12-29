@@ -1,0 +1,23 @@
+{
+  "name": "xueyu",
+  "version": "0.1.0",
+  "private": true,
+  "description": "学屿（XueYu）— 移动端优先的学习助手，首个模块：错题集",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "dev:api": "npm run dev --workspace apps/api",
+    "dev:mobile": "npm run start --workspace apps/mobile",
+    "db:generate": "npm run db:generate --workspace apps/api",
+    "db:migrate": "npm run db:migrate --workspace apps/api"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}

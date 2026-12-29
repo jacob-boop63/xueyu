@@ -1,0 +1,117 @@
+# 学屿（XueYu）本地/单机部署：api + postgres + minio + minio-init
+# 用法：cp .env.example .env && docker compose up -d --build
+name: xueyu
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-xueyu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-xueyu_dev_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-xueyu}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-xueyu} -d ${POSTGRES_DB:-xueyu}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-xueyu_minio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-xueyu_minio_password}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # 初始化 bucket（幂等：已存在则忽略）
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${S3_ACCESS_KEY:-xueyu_minio} ${S3_SECRET_KEY:-xueyu_minio_password} &&
+      mc mb --ignore-existing local/${S3_BUCKET:-xueyu} &&
+      exit 0
+      "
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3000
+      HOST: 0.0.0.0
+      # 容器内数据库/对象存储地址（compose 服务名）；本地非容器调试可改回 localhost
+      DATABASE_URL: postgresql://${POSTGRES_USER:-xueyu}:${POSTGRES_PASSWORD:-xueyu_dev_password_change_me}@postgres:5432/${POSTGRES_DB:-xueyu}?schema=public
+      API_BASE_URL: ${API_BASE_URL:-http://localhost:3000}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-please-0000}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-xueyu_minio}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-xueyu_minio_password}
+      S3_BUCKET: ${S3_BUCKET:-xueyu}
+      S3_FORCE_PATH_STYLE: "true"
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-10485760}
+      # AI / OCR：密钥只注入容器环境变量，不写进代码/镜像层
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      AI_TASK_ANSWER_PROVIDER: ${AI_TASK_ANSWER_PROVIDER:-}
+      AI_TASK_DOC_EDIT_PROVIDER: ${AI_TASK_DOC_EDIT_PROVIDER:-}
+      OCR_PROVIDER: ${OCR_PROVIDER:-auto}
+      # 多组 Provider（按需在 .env 中填写；未填编号组不生效）
+      AI_1_NAME: ${AI_1_NAME:-}
+      AI_1_BASE_URL: ${AI_1_BASE_URL:-}
+      AI_1_API_KEY: ${AI_1_API_KEY:-}
+      AI_1_MODEL: ${AI_1_MODEL:-}
+      AI_1_TIMEOUT_MS: ${AI_1_TIMEOUT_MS:-}
+      AI_2_NAME: ${AI_2_NAME:-}
+      AI_2_BASE_URL: ${AI_2_BASE_URL:-}
+      AI_2_API_KEY: ${AI_2_API_KEY:-}
+      AI_2_MODEL: ${AI_2_MODEL:-}
+      OCR_1_NAME: ${OCR_1_NAME:-}
+      OCR_1_BASE_URL: ${OCR_1_BASE_URL:-}
+      OCR_1_API_KEY: ${OCR_1_API_KEY:-}
+      OCR_1_MODEL: ${OCR_1_MODEL:-}
+      OCR_1_TIMEOUT_MS: ${OCR_1_TIMEOUT_MS:-}
+      OCR_2_NAME: ${OCR_2_NAME:-}
+      OCR_2_BASE_URL: ${OCR_2_BASE_URL:-}
+      OCR_2_API_KEY: ${OCR_2_API_KEY:-}
+      OCR_2_MODEL: ${OCR_2_MODEL:-}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+volumes:
+  postgres-data:
+  minio-data:

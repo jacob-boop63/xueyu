@@ -1,0 +1,245 @@
+// 学屿（XueYu）数据模型 — 阶段 1 基线
+// 约定：
+// - 所有用户数据通过 userId 归属；删除用户时级联清理其数据。
+// - 框选坐标用 JSON 存归一化坐标（0~1），与像素分辨率解耦。
+// - 版本/撤销基于 AiEditLog 的 before/after 快照，不物理覆盖历史。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AuthProvider {
+  LOCAL
+}
+
+enum FileOwnerType {
+  USER
+  QUESTION
+  EXPORT
+}
+
+enum QuestionStatus {
+  PENDING
+  CONFIRMED
+  NEEDS_REVIEW
+}
+
+enum MasteryStatus {
+  UNKNOWN
+  NEW
+  WRONG
+  MASTERED
+}
+
+enum BlockType {
+  TITLE
+  STEM
+  OPTIONS
+  ANSWER
+  ANALYSIS
+  KNOWLEDGE_POINTS
+  ERROR_REASON
+  TAGS
+  IMAGE
+}
+
+enum AiTaskType {
+  ANSWER_ANALYSIS
+  DOC_EDIT
+}
+
+enum ExportTemplate {
+  FULL
+  STEM_ONLY
+  Q_AND_ANALYSIS
+  BY_KNOWLEDGE
+}
+
+enum ExportStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String?  @unique
+  phone        String?  @unique
+  passwordHash String
+  displayName  String   @default("")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  collections Collection[]
+  questions   Question[]
+  files       FileAsset[]
+  aiLogs      AiEditLog[]
+  exportJobs  ExportJob[]
+
+  @@map("users")
+}
+
+model Collection {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  subject   String?
+  /// 排序信息（题目 id 顺序等），JSON 数组
+  sortOrder Json     @default("[]")
+  /// 文档版本号：每次 AI 应用/人工保存递增，用于撤销/重做基线
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questions Question[]
+  blocks    DocumentBlock[]
+  edits     AiEditLog[]
+  exports   ExportJob[]
+
+  @@index([userId])
+  @@map("collections")
+}
+
+model Question {
+  id             String        @id @default(cuid())
+  collectionId   String
+  userId         String
+  /// 原图文件（可选保留）
+  sourceImageId  String?
+  /// 原图裁剪区域（归一化坐标 {x,y,width,height}）
+  cropBox        Json?
+  questionNumber String        @default("")
+  stem           String        @default("")
+  /// 选项：string[] | {label,text}[]
+  options        Json          @default("[]")
+  subject        String?
+  questionType   String?
+  answer         String?
+  analysis       String?
+  knowledgePoints Json         @default("[]")
+  errorReason    String?
+  tags           Json          @default("[]")
+  rawOcrText     String?
+  status         QuestionStatus @default(PENDING)
+  masteryStatus  MasteryStatus  @default(UNKNOWN)
+  /// 答案解析是否由 AI 生成（真实 Provider）
+  aiGenerated    Boolean       @default(false)
+  /// 最近一次生成答案解析所用的模型/Provider 标识（不含密钥）
+  aiModel        String?
+  /// 生成时间（用于缓存判断）
+  aiGeneratedAt  DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  collection  Collection      @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceImage FileAsset?      @relation(fields: [sourceImageId], references: [id], onDelete: SetNull)
+  blocks      DocumentBlock[]
+
+  @@index([collectionId])
+  @@index([userId])
+  @@map("questions")
+}
+
+model DocumentBlock {
+  id           String    @id @default(cuid())
+  collectionId String
+  questionId   String?
+  type         BlockType
+  content      String
+  /// 文档内顺序（块级）
+  order        Int
+  format       Json      @default("{}")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  question   Question?  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([collectionId, order])
+  @@map("document_blocks")
+}
+
+model AiEditLog {
+  id           String     @id @default(cuid())
+  collectionId String
+  userId       String
+  taskType     AiTaskType @default(DOC_EDIT)
+  /// 作用域："collection" | "question:<id>" | "block:<id>"（答案解析任务记 question:<id>）
+  scope        String
+  instruction  String
+  /// 变更前快照
+  before       Json
+  /// 变更后快照
+  after        Json
+  /// 结构化 diff（客户端渲染预览）
+  diff         Json       @default("[]")
+  /// 用户确认后 true；false 表示仅生成建议、未应用
+  applied      Boolean    @default(false)
+  /// 是否已撤销（撤销后 applied=false 且 undone=true）
+  undone       Boolean    @default(false)
+  /// 生成时对应的 Collection.version（撤销/重做的基线）
+  baseVersion  Int
+  /// 使用的 Provider/模型标识（不含密钥、不含用户内容）
+  provider     String?
+  model        String?
+  durationMs   Int?
+  createdAt    DateTime   @default(now())
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([collectionId, baseVersion])
+  @@index([userId])
+  @@map("ai_edit_logs")
+}
+
+model ExportJob {
+  id           String         @id @default(cuid())
+  collectionId String
+  userId       String
+  template     ExportTemplate
+  /// 导出选项 JSON：includeAnswer / includeAnalysis / includeOriginalImage ...
+  options      Json           @default("{}")
+  status       ExportStatus   @default(PENDING)
+  errorMessage String?
+  fileId       String?
+  createdAt    DateTime       @default(now())
+  completedAt  DateTime?
+  updatedAt    DateTime       @updatedAt
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([collectionId])
+  @@index([userId])
+  @@map("export_jobs")
+}
+
+model FileAsset {
+  id        String        @id @default(cuid())
+  userId    String
+  /// 对象存储 key（不含 bucket 域名）
+  key       String        @unique
+  bucket    String
+  mimeType  String
+  size      Int
+  width     Int?
+  height    Int?
+  ownerType FileOwnerType @default(QUESTION)
+  checksum  String?
+  createdAt DateTime      @default(now())
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questions Question[]
+
+  @@index([userId])
+  @@map("file_assets")
+}

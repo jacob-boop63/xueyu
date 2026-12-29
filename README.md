@@ -1,0 +1,174 @@
+# 学屿（XueYu）— 移动端优先的学习助手
+
+> 首个学习模块：**错题集**。架构为模块化 Monorepo，后续可追加背单词、学习计划、笔记、考试复习等模块。
+
+- 移动端：React Native + Expo + TypeScript（`apps/mobile`）
+- 后端：Node.js + Fastify 5 + TypeScript（`apps/api`）
+- 共享包：类型 / Zod schema / 题号检测纯函数（`packages/shared`）
+- 数据库：PostgreSQL + Prisma（含迁移）
+- 对象存储：MinIO（S3 兼容，生产可换云 OSS/S3）
+- 认证：JWT（邮箱 / 手机号 + 密码）
+- AI / OCR：后端统一 Adapter，支持多组真实 Provider 与 Mock 模式
+- 导出：`docx` 生成 `.docx`
+
+---
+
+## 1. 目录结构
+
+```
+.
+├─ apps/
+│  ├─ api/                 # Fastify 后端（src/modules 按学习模块组织）
+│  └─ mobile/              # Expo 移动端（src/features 按模块组织）
+├─ packages/
+│  └─ shared/              # 前后端共享类型、schema、题号检测
+├─ docs/
+│  └─ phase-0-architecture.md   # 架构方案 + ADR 决策记录
+├─ docker-compose.yml      # api + postgres + minio + minio-init
+├─ .env.example            # 全部环境变量说明
+└─ README.md
+```
+
+---
+
+## 2. 本地运行
+
+### 2.1 前置要求
+- Node.js ≥ 20.11（本仓库用 Node 22 验证）
+- Docker + Docker Compose（用于 PostgreSQL / MinIO；也可用本机 PostgreSQL）
+- 移动端：Expo Go 或 Android 模拟器 / iOS 模拟器
+
+### 2.2 安装依赖
+```bash
+npm install            # 根目录执行（npm workspaces）
+```
+
+### 2.3 启动数据库与对象存储
+```bash
+cp .env.example .env   # 按需修改
+docker compose up -d postgres minio minio-init
+```
+
+### 2.4 迁移数据库并启动后端
+```bash
+npm run db:generate --workspace apps/api   # 生成 Prisma Client
+npm run db:deploy  --workspace apps/api     # 执行迁移（= prisma migrate deploy）
+npm run dev:api                             # 启动 API（tsx watch）
+# 验证
+curl http://localhost:3000/health
+```
+
+### 2.5 启动移动端
+```bash
+cd apps/mobile
+cp .env.example .env     # 填 EXPO_PUBLIC_API_BASE_URL
+npm run start            # expo start
+```
+
+### 2.6 一键 Docker 启动（api + postgres + minio）
+```bash
+docker compose up -d --build
+curl http://localhost:3000/health
+```
+
+---
+
+## 3. 环境变量
+完整说明见根目录 `.env.example`。关键项：
+
+| 变量 | 说明 |
+|---|---|
+| `API_BASE_URL` | 对外访问地址；**生产必须 https**（启动校验） |
+| `DATABASE_URL` | PostgreSQL 连接串 |
+| `JWT_SECRET` | 令牌签名密钥；生产必须改强随机值 |
+| `S3_*` | 对象存储端点/密钥/桶；本地 MinIO，生产可换云 OSS/S3 |
+| `AI_PROVIDER` | `auto` / `mock` / 指定 Provider 名称 |
+| `AI_n_NAME / AI_n_BASE_URL / AI_n_API_KEY / AI_n_MODEL` | 第 n 组 AI 模型（OpenAI 兼容） |
+| `AI_TASK_ANSWER_PROVIDER` / `AI_TASK_DOC_EDIT_PROVIDER` | 不同场景选择不同 Provider |
+| `OCR_PROVIDER` / `OCR_n_*` | OCR 第三方视觉模型（多组兼容） |
+
+---
+
+## 4. Mock 模式与真实 Provider
+
+- **无任何 API Key 时自动进入 Mock 模式**：接口返回模拟结果并带 `mode: "mock"`，界面明确标注「模拟结果」，**不冒充真实结果**。
+- **接入真实 DeepSeek**（答案解析）：
+  ```bash
+  AI_1_NAME=deepseek-main
+  AI_1_BASE_URL=https://api.deepseek.com
+  AI_1_API_KEY=sk-你的key
+  AI_1_MODEL=deepseek-chat
+  ```
+- **接入真实 OCR（示例：通义 qwen-vl-ocr）**：
+  ```bash
+  OCR_1_NAME=qwen-ocr
+  OCR_1_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+  OCR_1_API_KEY=sk-你的key
+  OCR_1_MODEL=qwen-vl-ocr
+  ```
+- 需要多模型时追加 `AI_2_*` / `OCR_2_*`，并用 `*_TASK_*_PROVIDER` 指定场景。
+
+---
+
+## 5. 数据安全（ADR-06 基线）
+
+1. 密钥只在后端环境变量；不入库、不进移动端、不回显给客户端。
+2. 日志脱敏（`authorization/password/token/apiKey/secret`），不记录请求体/响应体、图片内容、题干原文。
+3. 生产 `API_BASE_URL` 强制 https。
+4. 发给第三方 OCR/AI 的内容最小化（仅必要题目/图片），不附带用户身份信息。
+5. 不启用第三方数据留存/微调，请求带 `store:false`。
+
+---
+
+## 6. 生产部署（云服务器 + Docker Compose + Caddy）
+
+1. 准备一台云服务器，安装 Docker / Docker Compose，域名 A 记录指向服务器。
+2. 拉取代码，`cp .env.example .env`，修改：
+   - `NODE_ENV=production`
+   - `API_BASE_URL=https://api.你的域名`
+   - `JWT_SECRET` 改为强随机值
+   - `POSTGRES_PASSWORD` 改为强密码
+   - `S3_*` 指向云 OSS/S3 兼容端点（或继续用 MinIO 数据卷）
+   - 真实 AI / OCR Key
+3. `docker compose up -d --build`（`api` 启动时自动 `prisma migrate deploy`）。
+4. Caddy 反代（Caddyfile 示例）：
+   ```
+   api.你的域名 {
+     reverse_proxy 127.0.0.1:3000
+   }
+   ```
+   `docker run -d --name caddy -p 80:80 -p 443:443 -v caddy_data:/data -v ./Caddyfile:/etc/caddy/Caddyfile caddy:2`
+5. 移动端：在 `apps/mobile/.env` 设置 `EXPO_PUBLIC_API_BASE_URL=https://api.你的域名`，用 EAS Build 构建 Android/iOS。
+
+---
+
+## 7. 架构说明（扩展点）
+
+- **后端模块**：`apps/api/src/modules/index.ts` 的 `MODULES` 注册表；新增模块 = 新目录 + 注册一行。
+- **移动端模块**：`apps/mobile/src/app/navigation/moduleRegistry.ts` 注册学习模块（错题集首个接入）。
+- **共享层**：`packages/shared/src/question-number/detector.ts`（多格式题号检测，可单测）、`types/`、`schemas/`。
+- **适配器**：`apps/api/src/adapters/{ocr,ai,storage,export}` 统一接口，Provider 可替换。
+- **数据库迁移**：`apps/api/prisma/migrations` 可追加，schema 保持向后兼容。
+
+---
+
+## 8. 已知限制
+
+- **去手写不承诺 100% 自动**：MVP = 印刷体 OCR + 人工擦除/裁剪 + AI 整理题干。
+- 公式/手写 OCR 精度有限，必须经「框选校正 + 编辑确认」。
+- 本机未验证 Docker / PostgreSQL 迁移（开发机无 Docker）；需在带 Docker 的环境做 E2E 验证。
+- 短信验证码 / 第三方登录未接入（预留扩展点）。
+
+---
+
+## 9. 阶段进度
+
+- [x] 阶段 0：架构、目录、依赖、数据模型、部署方案与 ADR
+- [x] 阶段 1：Monorepo / 后端骨架 / Prisma 迁移 / Docker / `/health` / README
+- [ ] 阶段 2：认证、文件上传、对象存储、移动端登录/上传骨架
+- [ ] 阶段 3：OCR Service、题号检测、框选校正页
+- [ ] 阶段 4：题目编辑、错题集合并、去重、云端同步
+- [ ] 阶段 5：AI Service、答案解析、Mock
+- [ ] 阶段 6：AI 文档调节、diff、版本撤销
+- [ ] 阶段 7：Word 导出、分享、导出记录
+- [ ] 阶段 8：测试、错误处理、部署文档、验收清单

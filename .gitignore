@@ -1,0 +1,29 @@
+# deps
+node_modules/
+.pnp/
+# build
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.expo/
+web-build/
+# env & secrets — 绝不提交
+.env
+.env.*
+!.env.example
+!**/.env.example
+# logs
+*.log
+npm-debug.log*
+# local data
+.DS_Store
+Thumbs.db
+apps/api/prisma/dev.db
+apps/api/prisma/dev.db-journal
+tmp/
+uploads/
+# editor
+.idea/
+.vscode/*
+!.vscode/extensions.json
