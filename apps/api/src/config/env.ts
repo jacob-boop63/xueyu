@@ -54,6 +54,14 @@ const ENV_SCHEMA = z.object({
    * 强烈建议只在正式 HTTPS 就绪前短期使用；默认 false。
    */
   ALLOW_INSECURE_PRODUCTION: z.enum(["true", "false"]).default("false"),
+  /**
+   * 本机/局域网临时联调模式（默认 false，仅开发/内测用）：
+   * 用「内存存储 + 本地磁盘文件存储」替代 PostgreSQL + MinIO/S3，无需 Docker 即可启动完整 API。
+   * 注意：重启进程后数据清空，不可用于生产（生产 NODE_ENV=production 时禁止开启）。
+   */
+  LITE_MODE: z.enum(["true", "false"]).default("false"),
+  /** LITE_MODE 下上传/导出文件的落盘目录（相对进程工作目录，默认 var/lite） */
+  LITE_DATA_DIR: z.string().default("var/lite"),
 });
 
 export type ProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number; lowDetail?: boolean };
@@ -78,6 +86,9 @@ export interface AppConfig {
   aiTaskDocEditProvider?: string;
   ocrMode: string;
   ocrProviders: OcrProviderConfig[];
+  /** 本机临时联调模式（内存 + 本地磁盘存储，无需数据库/对象存储） */
+  liteMode: boolean;
+  liteDataDir: string;
 }
 
 /**
@@ -133,6 +144,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (e.NODE_ENV === "production" && e.JWT_SECRET.startsWith("dev-only")) {
     throw new Error("生产环境必须设置自定义 JWT_SECRET，不能使用默认开发密钥");
   }
+  if (e.NODE_ENV === "production" && e.LITE_MODE === "true") {
+    throw new Error("生产环境禁止开启 LITE_MODE（内存存储重启即丢数据）；请使用 PostgreSQL + S3/MinIO");
+  }
 
   const aiProviders = collectNumberedProviders("AI", env);
   const ocrProviders = collectNumberedProviders("OCR", env);
@@ -162,6 +176,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     aiTaskDocEditProvider: e.AI_TASK_DOC_EDIT_PROVIDER || undefined,
     ocrMode: e.OCR_PROVIDER,
     ocrProviders,
+    liteMode: e.LITE_MODE === "true",
+    liteDataDir: e.LITE_DATA_DIR,
   };
 }
 

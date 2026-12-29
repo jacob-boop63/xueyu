@@ -6,6 +6,7 @@ import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../lib/errors.js";
 import type { StorageAdapter } from "../../adapters/storage/types.js";
 import { S3StorageAdapter } from "../../adapters/storage/s3.js";
+import { LocalFsStorageAdapter, guessMimeByKey } from "../../adapters/storage/local.js";
 
 /**
  * 文件上传模块（/api/v1/files）。
@@ -73,4 +74,47 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
     await service.remove(request.user.sub, id);
     return reply.status(204).send();
   });
+
+  // ---- LITE_MODE：本地磁盘存储的直传/读取端点（预签名 URL 指回本服务，替代 S3）----
+  // 仅当注入的 storage 是 LocalFsStorageAdapter 时注册；必须带 HMAC 签名与有效期，不接受任意读写。
+  if (storage instanceof LocalFsStorageAdapter) {
+    const localAdapter: LocalFsStorageAdapter = storage;
+    await app.register(async (local) => {
+      // 子作用域内用二进制接收任意 Content-Type（图片/docx），不影响父作用域的 multipart 解析
+      local.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+
+      local.put("/local/*", { bodyLimit: app.config.uploadMaxBytes }, async (request, reply) => {
+        const key = (request.params as { "*": string })["*"] ?? "";
+        const { exp, sig } = request.query as { exp?: string; sig?: string };
+        const bad = localAdapter.verifySignedRequest("PUT", key, exp, sig);
+        if (bad) {
+          return reply.status(bad === "bad_signature" || bad === "expired" ? 403 : 400).send({
+            error: { code: "INVALID_UPLOAD_TOKEN", message: "上传链接无效或已过期，请重试" },
+          });
+        }
+        if (!Buffer.isBuffer(request.body) || request.body.byteLength === 0) {
+          return reply.status(400).send({ error: { code: "EMPTY_BODY", message: "上传内容为空" } });
+        }
+        await localAdapter.putObject(key, request.body, String(request.headers["content-type"] ?? ""));
+        return reply.status(200).send({ ok: true });
+      });
+
+      local.get("/local/*", async (request, reply) => {
+        const key = (request.params as { "*": string })["*"] ?? "";
+        const { exp, sig } = request.query as { exp?: string; sig?: string };
+        const bad = localAdapter.verifySignedRequest("GET", key, exp, sig);
+        if (bad) {
+          return reply.status(bad === "bad_signature" || bad === "expired" ? 403 : 400).send({
+            error: { code: "INVALID_DOWNLOAD_TOKEN", message: "下载链接无效或已过期" },
+          });
+        }
+        try {
+          const buf = await localAdapter.getObject(key);
+          return reply.header("content-type", guessMimeByKey(key)).header("cache-control", "private, max-age=300").send(buf);
+        } catch {
+          return reply.status(404).send({ error: { code: "FILE_NOT_FOUND", message: "文件不存在" } });
+        }
+      });
+    });
+  }
 }

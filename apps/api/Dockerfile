@@ -25,4 +25,4 @@ COPY --from=build /app ./
 WORKDIR /app/apps/api
 EXPOSE 3000
 # 启动前执行数据库迁移（幂等）；迁移失败容器直接退出，避免带着旧结构对外服务
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/server.js"]
+CMD ["sh", "-c", "npx prisma migrate deploy && npx tsx src/server.ts"]

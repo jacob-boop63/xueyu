@@ -34,3 +34,6 @@ tmp/
 # expo prebuild 生成的 android 目录（原生工程由 npx expo prebuild 重新生成）
 apps/mobile/android/
 apps/mobile/ios/
+
+# LITE_MODE 本地文件存储目录
+var/

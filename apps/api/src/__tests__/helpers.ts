@@ -111,6 +111,8 @@ export interface BuildTestAppOptions {
   ocrAdapters?: OcrAdapter[];
   /** 注入 AI 适配器（缺省时无真实 Provider → Mock / 本地规则） */
   aiAdapters?: import("../adapters/ai/types.js").AiAdapter[];
+  /** 注入存储适配器（LITE_MODE 本地存储测试用） */
+  storage?: StorageAdapter;
   /**
    * 是否允许使用 process.env 里的真实 AI/OCR 配置（仅 E2E 冒烟用）。
    * 默认 false：强制 AI_PROVIDER=mock / OCR_PROVIDER=mock，
@@ -139,7 +141,7 @@ export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyIn
   const opts: BuildAppOptions = {
     config,
     userStore: makeUserStore(),
-    storage: makeStorage(),
+    storage: extra.storage ?? makeStorage(),
     fileStore: makeFileStore(),
     dbClient: makeDbStub(),
     dbReal: true,

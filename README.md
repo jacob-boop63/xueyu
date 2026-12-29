@@ -65,6 +65,32 @@ cp .env.example .env     # 填 EXPO_PUBLIC_API_BASE_URL
 npm run start            # expo start
 ```
 
+### 2.5.1 无 Docker 临时联调（LITE_MODE，可选）
+
+本机没有 Docker / PostgreSQL / MinIO 时，可以用 **LITE_MODE** 跑起完整 API：
+数据存内存（重启清空）+ 上传/导出文件存本地磁盘，AI/OCR 仍走 `.env` 里的真实 Provider（DeepSeek 照常可用）。**仅限本机/局域网临时联调，生产禁用**（`NODE_ENV=production` 且 `LITE_MODE=true` 会启动报错）。
+
+```ini
+# .env（本机）
+NODE_ENV=development
+API_BASE_URL=http://<电脑局域网IP>:3000   # 必须是手机能访问到的地址（签名上传/读图链接用它）
+LITE_MODE=true
+LITE_DATA_DIR=var/lite
+```
+
+```bash
+npm run dev:api          # 或 npx tsx apps/api/src/server.ts
+curl http://127.0.0.1:3000/health
+```
+
+Windows 首次需要放行入站 3000（管理员终端执行一次）：
+
+```powershell
+New-NetFirewallRule -DisplayName "学屿 API 3000" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow -Profile Private
+```
+
+然后手机浏览器打开 `http://<电脑局域网IP>:3000/health` 能看到 JSON 即通。限制：重启后用户/错题集/解析会清空；数据不共享给多实例；正式环境请用下面的 Docker Compose（PostgreSQL + MinIO）。
+
 ### 2.6 一键 Docker 启动（api + postgres + minio）
 ```bash
 docker compose up -d --build
