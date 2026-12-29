@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { authRoutes } from "./auth/routes.js";
 import { filesRoutes } from "./files/routes.js";
 import { ocrRoutes } from "./ocr/routes.js";
+import { collectionsRoutes } from "./collections/routes.js";
 
 /**
  * 学习模块注册表（扩展点）。
@@ -31,6 +32,7 @@ const MODULES: LearningModuleRegistration[] = [
   { name: "auth", prefix: "/auth", register: authRoutes },
   { name: "files", prefix: "/files", register: filesRoutes },
   { name: "ocr", prefix: "/ocr", register: ocrRoutes },
+  { name: "collections", prefix: "", register: collectionsRoutes },
 ];
 
 export async function registerModules(app: FastifyInstance): Promise<void> {

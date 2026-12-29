@@ -6,5 +6,6 @@ export * from "./types/ocr-api.js";
 export * from "./types/api.js";
 export * from "./question-number/detector.js";
 export * from "./region/rect.js";
+export * from "./similarity.js";
 export * from "./schemas/index.js";
 export * from "./auth/password.js";

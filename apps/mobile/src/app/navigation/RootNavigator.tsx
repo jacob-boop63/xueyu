@@ -10,6 +10,7 @@ import { MistakesHomeScreen } from "../../features/mistakes/screens/MistakesHome
 import { CaptureScreen } from "../../features/mistakes/screens/CaptureScreen.js";
 import { CropCorrectionScreen } from "../../features/mistakes/screens/CropCorrectionScreen.js";
 import { QuestionConfirmScreen } from "../../features/mistakes/screens/QuestionConfirmScreen.js";
+import { CollectionsScreen } from "../../features/mistakes/screens/CollectionsScreen.js";
 import { MODULE_REGISTRY } from "./moduleRegistry.js";
 import type { RootStackParamList } from "./types.js";
 
@@ -24,6 +25,7 @@ const SCREEN_COMPONENTS: Record<string, React.ComponentType<any>> = {
   MistakesCapture: CaptureScreen,
   MistakesCropCorrection: CropCorrectionScreen,
   MistakesConfirm: QuestionConfirmScreen,
+  MistakesCollections: CollectionsScreen,
 };
 
 export function RootNavigator() {

@@ -470,3 +470,11 @@ GET  /api/v1/exports/:id  /  GET /api/v1/exports/:id/download → .docx 文件�
 5. **不驻留第三方**：不启用 Provider 的文件存储/微调/数据留存选项；请求带 `store:false`（OpenAI 兼容）；不在日志/DB 保存第三方原始流式响应。
 6. **审计**：AI/OCR 调用记录 `provider/model/耗时/是否成功/错误码` 到 `AiEditLog` 或独立表，不含内容明文（需排查时再按 ID 取用户自己的数据）。
 7. **脱敏测试**：阶段 8 增加「日志不含密钥/题干」断言测试。
+
+### ADR-07（阶段 4 追加）：题干去重阈值
+- 用户确认：**阈值 0.82**（`STEM_SIMILARITY_THRESHOLD`，`packages/shared/src/similarity.ts`）。
+- 判定规则：题干归一化（去空白/标点、全角转半角、保留数学符号 `= + * /`）后的 bigram Dice 系数 ≥ 0.82 → 疑似重复；
+  题号相同且题干都很短（≤4 字）也提示（reason=number）。
+- 命中时后端返回 `409 DUPLICATE_QUESTION` + `details.duplicates`，**不落库**；客户端弹「合并到它 / 跳过 / 仍然保存为新题」。
+- 合并：保留目标题，目标缺失字段用来源补齐，标签/知识点取并集，来源题删除。
+- 云端同步：`GET /api/v1/sync/pull?since=`（增量）+ `POST /api/v1/sync/push`（LWW，客户端 updatedAt 更晚才覆盖）。

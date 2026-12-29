@@ -14,6 +14,7 @@ export type RootStackParamList = {
   Home: undefined;
   MistakesCapture: undefined;
   MistakesCropCorrection: { fileId: string; localUri: string };
+  MistakesCollections: undefined;
   MistakesConfirm: {
     fileId: string;
     localUri: string;

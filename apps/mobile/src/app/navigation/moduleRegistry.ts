@@ -25,6 +25,7 @@ export const MODULE_REGISTRY: ModuleRouteMeta[] = [
       { name: "MistakesCapture", title: "拍照 / 选图上传", headerShown: false },
       { name: "MistakesCropCorrection", title: "框选校正" },
       { name: "MistakesConfirm", title: "确认题目" },
+      { name: "MistakesCollections", title: "错题集" },
     ],
   },
 ];

@@ -1,5 +1,5 @@
 import * as ImageManipulator from "expo-image-manipulator";
-import * as FileSystem from "expo-file-system";
+import { File } from "expo-file-system";
 import { confirmUpload, presignUpload, putToSignedUrl } from "../api/mistakesApi.js";
 import { ApiError } from "../../../shared/api/client.js";
 import type { UploadTask } from "../../../shared/storage/uploadQueue.js";
@@ -43,8 +43,8 @@ export async function compressImage(uri: string, width?: number, height?: number
   }
   let size = 0;
   try {
-    const info = await FileSystem.getInfoAsync(outUri);
-    if (info.exists && !info.isDirectory) size = info.size ?? 0;
+    // expo-file-system 58：File 实例的 size 属性（字节）；拿不到时由上传 blob 兜底
+    size = new File(outUri).size ?? 0;
   } catch {
     size = 0;
   }

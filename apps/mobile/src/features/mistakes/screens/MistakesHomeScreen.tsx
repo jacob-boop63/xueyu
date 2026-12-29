@@ -40,6 +40,12 @@ export function MistakesHomeScreen({ navigation }: Props) {
             onPress={() => navigation.navigate("MistakesCapture")}
             style={{ marginTop: spacing.lg }}
           />
+          <PrimaryButton
+            title="查看错题集"
+            variant="ghost"
+            onPress={() => navigation.navigate("MistakesCollections")}
+            style={{ marginTop: spacing.sm }}
+          />
         </View>
 
         <PrimaryButton title="退出登录" variant="ghost" onPress={() => void logout()} style={{ marginTop: spacing.lg }} />

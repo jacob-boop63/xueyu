@@ -4,6 +4,7 @@ import type { StorageAdapter } from "../adapters/storage/types.js";
 import type { FileStore } from "../modules/files/service.js";
 import type { DbLike } from "../lib/prisma.js";
 import type { OcrAdapter } from "../adapters/ocr/types.js";
+import type { QuestionStore } from "../modules/collections/service.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -24,6 +25,10 @@ declare module "fastify" {
     dbReal?: boolean;
     /** 可注入：OCR 适配器列表（测试/无 Key 冒烟用） */
     ocrAdapters?: OcrAdapter[];
+    /** 可注入：错题集/题目存储（测试/无 DB 冒烟用；默认 Prisma） */
+    questionStore?: QuestionStore;
+    /** "memory" 时错题集存储用内存实现（无 DB 冒烟/测试） */
+    questionStoreMode?: "memory" | "prisma";
   }
 }
 

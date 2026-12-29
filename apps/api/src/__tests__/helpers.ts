@@ -5,6 +5,7 @@ import type { UserRecord } from "../modules/auth/service.js";
 import type { FileStore } from "../modules/files/service.js";
 import type { StorageAdapter } from "../adapters/storage/types.js";
 import type { OcrAdapter } from "../adapters/ocr/types.js";
+import { createMemoryQuestionStore } from "../modules/collections/service.js";
 
 /** 内存用户存储：每个测试独立，避免污染 */
 export function makeUserStore() {
@@ -123,6 +124,7 @@ export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyIn
     dbClient: makeDbStub(),
     dbReal: true,
     ocrAdapters: extra.ocrAdapters,
+    questionStore: createMemoryQuestionStore(),
   };
   return buildApp(opts);
 }
