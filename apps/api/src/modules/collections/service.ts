@@ -63,6 +63,22 @@ export interface QuestionStore {
   countQuestions(collectionId: string): Promise<number>;
   /** 自某时间以来的变更（增量同步） */
   listQuestionsSince(userId: string, since: Date | null): Promise<QuestionRecord[]>;
+  /** AI 答案解析缓存键（生成/采纳时写入的题干哈希；无则视为无缓存） */
+  getAiInputHash?(questionId: string): Promise<string | null> | string | null;
+  setAiInputHash?(questionId: string, hash: string): Promise<void> | void;
+  /** 追加 AI 编辑/采纳审计日志（题目级答案采纳或文档级指令调节） */
+  appendAiLog?(data: {
+    collectionId: string;
+    userId: string;
+    taskType: "ANSWER_ANALYSIS" | "DOC_EDIT";
+    scope: string;
+    instruction: string;
+    before: unknown;
+    after: unknown;
+    diff: unknown[];
+    applied: boolean;
+    provider: string | null;
+  }): Promise<void>;
 }
 
 export type SaveQuestionResult =
@@ -311,10 +327,21 @@ export function findDuplicateHints(
 }
 
 /** 内存实现（测试 / 无 DB 冒烟） */
-export function createMemoryQuestionStore(): QuestionStore & { latestAiLog: { questionId: string; before: QuestionRecord } | null; getCollections: () => Map<string, CollectionRecord>; getQuestions: () => Map<string, QuestionRecord> } {
+export type MemoryQuestionStore = QuestionStore & {
+  latestAiLog: { questionId: string; before: QuestionRecord } | null;
+  aiLogs: Array<{ id: string; createdAt: Date } & Record<string, unknown>>;
+  getCollections: () => Map<string, CollectionRecord>;
+  getQuestions: () => Map<string, QuestionRecord>;
+};
+
+export function createMemoryQuestionStore(): MemoryQuestionStore {
   const collections = new Map<string, CollectionRecord>();
   const questions = new Map<string, QuestionRecord>();
-  const extra = { latestAiLog: null as { questionId: string; before: QuestionRecord } | null };
+  const extra = {
+    latestAiLog: null as { questionId: string; before: QuestionRecord } | null,
+    aiLogs: [] as Array<{ id: string; createdAt: Date } & Record<string, unknown>>,
+    aiInputHashes: new Map<string, string>(),
+  };
 
   return {
     get latestAiLog() {
@@ -323,6 +350,7 @@ export function createMemoryQuestionStore(): QuestionStore & { latestAiLog: { qu
     set latestAiLog(v) {
       extra.latestAiLog = v;
     },
+    aiLogs: extra.aiLogs,
     getCollections: () => collections,
     getQuestions: () => questions,
     async createCollection(data) {
@@ -403,6 +431,16 @@ export function createMemoryQuestionStore(): QuestionStore & { latestAiLog: { qu
       return [...questions.values()].filter(
         (q) => q.userId === userId && (!since || q.updatedAt.getTime() > since.getTime()),
       );
+    },
+    async appendAiLog(data) {
+      const log = { id: `ailog_${randomUUID().slice(0, 8)}`, createdAt: new Date(), ...data };
+      extra.aiLogs.push(log);
+    },
+    getAiInputHash(questionId) {
+      return extra.aiInputHashes.get(questionId) ?? null;
+    },
+    setAiInputHash(questionId, hash) {
+      extra.aiInputHashes.set(questionId, hash);
     },
   };
 }

@@ -5,6 +5,7 @@ import type { FileStore } from "../modules/files/service.js";
 import type { DbLike } from "../lib/prisma.js";
 import type { OcrAdapter } from "../adapters/ocr/types.js";
 import type { QuestionStore } from "../modules/collections/service.js";
+import type { AiAdapter } from "../adapters/ai/types.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -29,6 +30,8 @@ declare module "fastify" {
     questionStore?: QuestionStore;
     /** "memory" 时错题集存储用内存实现（无 DB 冒烟/测试） */
     questionStoreMode?: "memory" | "prisma";
+    /** 可注入：AI 适配器列表（测试/无 Key 冒烟用） */
+    aiAdapters?: AiAdapter[];
   }
 }
 

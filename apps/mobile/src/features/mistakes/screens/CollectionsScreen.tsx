@@ -244,7 +244,7 @@ export function CollectionsScreen({ navigation }: Props) {
                 <AppText variant="subtitle" style={{ marginBottom: spacing.sm }}>{`${g.title}（${g.items.length}）`}</AppText>
               ) : null}
               {g.items.map((q) => (
-                <View key={q.id} style={styles.qCard}>
+                <Pressable key={q.id} style={styles.qCard} onPress={() => navigation.navigate("MistakesQuestionDetail", { questionId: q.id })}>
                   <AppText variant="body" numberOfLines={3}>
                     {`${q.questionNumber ? `${q.questionNumber} ` : ""}${q.stem || "（无题干）"}`}
                   </AppText>
@@ -273,7 +273,7 @@ export function CollectionsScreen({ navigation }: Props) {
                       <AppText variant="caption" color={colors.danger}>删除</AppText>
                     </Pressable>
                   </View>
-                </View>
+                </Pressable>
               ))}
             </View>
           ))

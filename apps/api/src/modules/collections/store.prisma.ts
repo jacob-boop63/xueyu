@@ -87,6 +87,8 @@ function toPrismaData(patch: Partial<Omit<QuestionRecord, "id" | "collectionId" 
 }
 
 export function createPrismaQuestionStore(prisma: PrismaClient): QuestionStore {
+  // 答案解析缓存键（内存保存；进程重启后首次生成会重新调用模型，可接受）
+  const aiInputHashes = new Map<string, string>();
   return {
     async createCollection(data) {
       const c = await prisma.collection.create({ data: { userId: data.userId, title: data.title, subject: data.subject } });
@@ -165,6 +167,29 @@ export function createPrismaQuestionStore(prisma: PrismaClient): QuestionStore {
     },
     async countQuestions(collectionId) {
       return prisma.question.count({ where: { collectionId } });
+    },
+    getAiInputHash(questionId) {
+      return aiInputHashes.get(questionId) ?? null;
+    },
+    setAiInputHash(questionId, hash) {
+      aiInputHashes.set(questionId, hash);
+    },
+    async appendAiLog(data) {
+      await prisma.aiEditLog.create({
+        data: {
+          collectionId: data.collectionId,
+          userId: data.userId,
+          taskType: data.taskType,
+          scope: data.scope,
+          instruction: data.instruction,
+          before: data.before as never,
+          after: data.after as never,
+          diff: data.diff as never,
+          applied: data.applied,
+          baseVersion: 1,
+          provider: data.provider,
+        },
+      });
     },
     async listQuestionsSince(userId, since) {
       const list = await prisma.question.findMany({

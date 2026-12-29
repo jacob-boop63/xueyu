@@ -26,6 +26,7 @@ export const MODULE_REGISTRY: ModuleRouteMeta[] = [
       { name: "MistakesCropCorrection", title: "框选校正" },
       { name: "MistakesConfirm", title: "确认题目" },
       { name: "MistakesCollections", title: "错题集" },
+      { name: "MistakesQuestionDetail", title: "题目详情" },
     ],
   },
 ];

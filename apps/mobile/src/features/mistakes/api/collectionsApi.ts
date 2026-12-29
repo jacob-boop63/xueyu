@@ -77,6 +77,10 @@ export async function saveQuestionApi(collectionId: string, payload: SaveQuestio
   }
 }
 
+export function getQuestionApi(id: string): Promise<Question> {
+  return apiRequest<Question>(`/api/v1/questions/${id}`);
+}
+
 export function updateQuestionApi(id: string, patch: Record<string, unknown>): Promise<Question> {
   return apiRequest<Question>(`/api/v1/questions/${id}`, { method: "PATCH", body: patch });
 }

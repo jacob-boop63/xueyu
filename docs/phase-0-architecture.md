@@ -478,3 +478,10 @@ GET  /api/v1/exports/:id  /  GET /api/v1/exports/:id/download → .docx 文件�
 - 命中时后端返回 `409 DUPLICATE_QUESTION` + `details.duplicates`，**不落库**；客户端弹「合并到它 / 跳过 / 仍然保存为新题」。
 - 合并：保留目标题，目标缺失字段用来源补齐，标签/知识点取并集，来源题删除。
 - 云端同步：`GET /api/v1/sync/pull?since=`（增量）+ `POST /api/v1/sync/push`（LWW，客户端 updatedAt 更晚才覆盖）。
+
+### ADR-08（阶段 5 追加）：AI 答案解析任务
+- Provider：OpenAI 兼容 `/chat/completions`（DeepSeek `deepseek-chat` 可直接用），多组 `AI_n_*`；`AI_TASK_ANSWER_PROVIDER` 指定答案解析用哪一组。`AI_PROVIDER=mock` 时强制模拟结果。
+- 结构化输出：Zod 校验 `{answer, analysis, knowledgePoints, errorReason, solutionSteps}`；非法 JSON 重试 1 次；仍失败 → 降级为 Mock 并在 `warnings` 明确说明（界面顶部黄条「模拟结果」）。
+- 缓存：以 `cacheKey = 模型::题号::题干::选项` 为键（内存哈希，采纳时写入）；`regenerate:true` 跳过缓存；题干/选项变化后自动失效。
+- 采纳写回题目并记 `AiEditLog`（`taskType=ANSWER_ANALYSIS`，`applied=true`）；放弃只记日志（`applied=false`），不改题目。
+- 数据最小化：发给模型的仅题干/选项/科目/题型/错因；不发送用户 id/邮箱/手机号；请求带 `store:false`。

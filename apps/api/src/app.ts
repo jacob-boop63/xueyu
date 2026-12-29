@@ -14,6 +14,7 @@ import type { AuthUserStore } from "./modules/auth/store.types.js";
 import type { FileStore } from "./modules/files/service.js";
 import type { OcrAdapter } from "./adapters/ocr/types.js";
 import type { QuestionStore } from "./modules/collections/service.js";
+import type { AiAdapter } from "./adapters/ai/types.js";
 import { S3StorageAdapter } from "./adapters/storage/s3.js";
 
 export interface BuildAppOptions {
@@ -33,6 +34,8 @@ export interface BuildAppOptions {
   /** 测试 / 无 DB 冒烟：注入错题集存储 */
   questionStore?: QuestionStore;
   questionStoreMode?: "memory" | "prisma";
+  /** 测试 / 无 Key 冒烟：注入 AI 适配器列表（真实 Provider） */
+  aiAdapters?: AiAdapter[];
 }
 
 /**
@@ -91,6 +94,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   if (opts.ocrAdapters) app.decorate("ocrAdapters", opts.ocrAdapters);
   if (opts.questionStore) app.decorate("questionStore", opts.questionStore);
   if (opts.questionStoreMode) app.decorate("questionStoreMode", opts.questionStoreMode);
+  if (opts.aiAdapters) app.decorate("aiAdapters", opts.aiAdapters);
   if (opts.dbClient) {
     app.decorate("dbClient", opts.dbClient);
     app.decorate("dbReal", opts.dbReal ?? false);
