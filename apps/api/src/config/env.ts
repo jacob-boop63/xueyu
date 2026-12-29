@@ -49,6 +49,11 @@ const ENV_SCHEMA = z.object({
   /** 文档调节任务使用的 AI Provider 名称；缺省同上 */
   AI_TASK_DOC_EDIT_PROVIDER: z.string().optional(),
   OCR_PROVIDER: z.string().default("auto"),
+  /**
+   * 临时逃生开关：生产环境没有域名/HTTPS 时（仅内测 IP 访问）设为 true 可跳过 https 强制校验。
+   * 强烈建议只在正式 HTTPS 就绪前短期使用；默认 false。
+   */
+  ALLOW_INSECURE_PRODUCTION: z.enum(["true", "false"]).default("false"),
 });
 
 export type ProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number; lowDetail?: boolean };
@@ -121,8 +126,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const e = parsed.data;
 
   // 生产环境强制 HTTPS（数据安全基线：防止 token / 图片明文传输）
-  if (e.NODE_ENV === "production" && !e.API_BASE_URL.startsWith("https://")) {
-    throw new Error(`生产环境 API_BASE_URL 必须为 https://（当前: ${e.API_BASE_URL}）`);
+  // 例外：ALLOW_INSECURE_PRODUCTION=true 时允许纯 IP 的内测环境（域名/证书就绪前临时用）
+  if (e.NODE_ENV === "production" && !e.API_BASE_URL.startsWith("https://") && e.ALLOW_INSECURE_PRODUCTION !== "true") {
+    throw new Error(`生产环境 API_BASE_URL 必须为 https://（当前: ${e.API_BASE_URL}）；如为内测 IP 访问请显式设置 ALLOW_INSECURE_PRODUCTION=true`);
   }
   if (e.NODE_ENV === "production" && e.JWT_SECRET.startsWith("dev-only")) {
     throw new Error("生产环境必须设置自定义 JWT_SECRET，不能使用默认开发密钥");
