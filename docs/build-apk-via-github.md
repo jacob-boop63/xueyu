@@ -1,11 +1,12 @@
 # 通过 GitHub Actions 生成 `xueyu-android.apk`（操作手册）
 
-> 背景：本机没有 Android SDK / JDK，也没有 Expo 登录；GitHub 连接器当前只能读、**不能建仓库/推送**（返回 403 Resource not accessible by integration）。
+> 背景：本机没有 Android SDK / JDK，也没有 Expo 登录；GitHub 连接器当前只能读、**不能建仓库/推送**（返回 403 Resource not accessible by integration）。  
 > 所以需要你手工做 3 步（约 5 分钟），之后每次推送都会自动出 APK。
 
 ## 第 1 步：在 GitHub 建一个仓库
 
-打开 https://github.com/new ，填写：
+打开 <https://github.com/new> ，填写：
+
 - Repository name：`xueyu`
 - Visibility：**Private**（私有）
 - 不要勾选 "Add a README file" / .gitignore / license（保持空仓库）
@@ -37,7 +38,7 @@ git remote set-url origin https://github.com/<你的GitHub用户名>/xueyu.git
 git push -u origin main
 ```
 
-**方式 C：直接上传 zip**
+**方式 C：直接上传 zip**  
 把仓库目录压缩（排除 `node_modules`、`tmp`、`apps/mobile/android`）后，在仓库页面 Add file → Upload files 上传；GitHub 保留目录结构，效果相同（但会丢掉提交历史）。
 
 ## 第 3 步：配置 Secret 并运行工作流
@@ -51,12 +52,12 @@ git push -u origin main
 
 ## 常见失败与处理
 
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 步骤 `Gradle assembleRelease` 失败，含 `SDK not found` | GitHub 环境偶发下载失败 | 重新 Run workflow 一次 |
-| `expo prebuild` 失败 | `apps/mobile/eas.json` 未用、依赖解析异常 | 看日志里报错的包名，确认 `package-lock.json` 是最新的（本仓库已提交） |
-| Artifacts 里找不到 | 构建失败或未完成 | 检查运行日志里红色 ❌ 的步骤 |
-| 安装时提示“签名冲突” | 手机上装过同包名不同签名的旧版本 | 先卸载旧版再装 |
+| 现象                                               | 原因                               | 处理                                            |
+| ------------------------------------------------ | -------------------------------- | --------------------------------------------- |
+| 步骤 `Gradle assembleRelease` 失败，含 `SDK not found` | GitHub 环境偶发下载失败                  | 重新 Run workflow 一次                            |
+| `expo prebuild` 失败                               | `apps/mobile/eas.json` 未用、依赖解析异常 | 看日志里报错的包名，确认 `package-lock.json` 是最新的（本仓库已提交） |
+| Artifacts 里找不到                                   | 构建失败或未完成                         | 检查运行日志里红色 ❌ 的步骤                               |
+| 安装时提示“签名冲突”                                      | 手机上装过同包名不同签名的旧版本                 | 先卸载旧版再装                                       |
 
 ## 装完后在华为鸿蒙 7 手机上
 
