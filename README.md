@@ -145,7 +145,9 @@ curl http://localhost:3000/health
 ## 7. 架构说明（扩展点）
 
 - **后端模块**：`apps/api/src/modules/index.ts` 的 `MODULES` 注册表；新增模块 = 新目录 + 注册一行。
-- **移动端模块**：`apps/mobile/src/app/navigation/moduleRegistry.ts` 注册学习模块（错题集首个接入）。
+- **移动端模块**：`apps/mobile/src/app/navigation/moduleRegistry.ts` 注册学习模块（错题集首个接入）；`RootNavigator` 按注册表挂载页面，新增模块只需加注册项 + 组件映射。
+- **认证**：`apps/api/src/modules/auth`（邮箱/手机号+密码，JWT 载荷只含 sub）；`apps/api/src/plugins/auth.ts` 提供 `app.authenticate`。
+- **文件**：`apps/api/src/modules/files`（预签名直传 + multipart 直传 + confirm + 签名读取 + 删除；魔数校验、大小限制、归属校验）。
 - **共享层**：`packages/shared/src/question-number/detector.ts`（多格式题号检测，可单测）、`types/`、`schemas/`。
 - **适配器**：`apps/api/src/adapters/{ocr,ai,storage,export}` 统一接口，Provider 可替换。
 - **数据库迁移**：`apps/api/prisma/migrations` 可追加，schema 保持向后兼容。
@@ -165,7 +167,7 @@ curl http://localhost:3000/health
 
 - [x] 阶段 0：架构、目录、依赖、数据模型、部署方案与 ADR
 - [x] 阶段 1：Monorepo / 后端骨架 / Prisma 迁移 / Docker / `/health` / README
-- [ ] 阶段 2：认证、文件上传、对象存储、移动端登录/上传骨架
+- [x] 阶段 2：认证（JWT/邮箱/手机号+密码）、文件上传（预签名/直传/魔数校验/越权 404）、S3 适配器、移动端 Expo 骨架（登录/注册/拍摄选图/压缩/上传进度/弱网队列）
 - [ ] 阶段 3：OCR Service、题号检测、框选校正页
 - [ ] 阶段 4：题目编辑、错题集合并、去重、云端同步
 - [ ] 阶段 5：AI Service、答案解析、Mock

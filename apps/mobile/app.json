@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "学屿",
+    "slug": "xueyu",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "xueyu",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "bundleIdentifier": "com.xueyu.app",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "学屿需要使用相机拍摄错题照片，用于识别并整理到你的错题集。",
+        "NSPhotoLibraryUsageDescription": "学屿需要访问相册以选择你已有的错题图片进行识别。",
+        "NSPhotoLibraryAddUsageDescription": "学屿需要保存导出的学习资料到相册。"
+      }
+    },
+    "android": {
+      "package": "com.xueyu.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#F7F8FA"
+      },
+      "permissions": ["CAMERA", "READ_MEDIA_IMAGES"]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "学屿需要访问相册以选择你已有的错题图片进行识别。",
+          "cameraPermission": "学屿需要使用相机拍摄错题照片，用于识别并整理到你的错题集。"
+        }
+      ],
+      "expo-secure-store"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "replace-with-your-eas-project-id"
+      }
+    }
+  }
+}

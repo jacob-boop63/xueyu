@@ -1,22 +1,41 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
+import multipart from "@fastify/multipart";
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "./config/env.js";
 import { loadConfig, resolveAiMode } from "./config/env.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
 import { registerHealthRoutes } from "./modules/health/routes.js";
 import { registerModules } from "./modules/index.js";
+import { authPlugin } from "./plugins/auth.js";
+import { getPrismaClient, type DbLike } from "./lib/prisma.js";
+import type { StorageAdapter } from "./adapters/storage/types.js";
+import type { AuthUserStore } from "./modules/auth/store.types.js";
+import type { FileStore } from "./modules/files/service.js";
+import { S3StorageAdapter } from "./adapters/storage/s3.js";
 
 export interface BuildAppOptions {
   config?: AppConfig;
+  /** 测试 / 无 DB 冒烟：注入内存用户存储，避免连接数据库 */
+  userStore?: AuthUserStore;
+  /** 测试 / 无 DB 冒烟：注入对象存储适配器（如内存实现） */
+  storage?: StorageAdapter;
+  /** 测试 / 无 DB 冒烟：注入文件元数据存储 */
+  fileStore?: FileStore;
+  /** 测试 / 无 DB 冒烟：注入数据库客户端桩 */
+  dbClient?: DbLike;
+  /** 数据库是否真实可用（false 时 /health 把 database 标为 skipped） */
+  dbReal?: boolean;
+  /** 可选：只注册部分模块（预留，暂未使用） */
+  disableRequestLogging?: boolean;
 }
 
 /**
  * 构建 Fastify 应用（不监听端口，便于测试用 app.inject）。
  * 启动顺序：
- *   1. 日志（脱敏配置在 logger 里，禁止输出密钥/图片内容）
+ *   1. 日志（脱敏配置，禁止输出密钥/图片内容）
  *   2. 错误处理（统一错误格式）
- *   3. 基础插件（cors）
+ *   3. 基础插件（cors / multipart / JWT 鉴权）
  *   4. 模块注册（health 放最前，其余按学习模块注册表加载）
  */
 export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -40,29 +59,35 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
           "*.token",
           "*.accessKey",
           "*.secretKey",
+          "*.authorization",
         ],
         censor: "[REDACTED]",
       },
       // 只记录必要的请求元信息；不记录请求体/响应体（避免题干、图片 base64 进日志）
       serializers: {
         req(request) {
-          return {
-            method: request.method,
-            url: request.url,
-            // 不记录 headers 中的 authorization / cookie
-          };
+          return { method: request.method, url: request.url };
         },
       },
     },
     genReqId: () => randomUUID(),
-    // 关闭 Fastify 默认的请求/响应体日志摘要，防止用户内容进日志
-    disableRequestLogging: true,
     bodyLimit: 2 * 1024 * 1024, // JSON 请求体上限 2MB；文件上传走 multipart 单独限制
   });
 
   // 把 config 挂到实例上，供各模块读取（类型见 plugins/types 的声明合并）
   app.decorate("config", config);
   app.decorate("appStartedAt", Date.now());
+
+  // 依赖注入（测试/无 DB 冒烟）；未注入时各模块默认走 Prisma / S3
+  if (opts.userStore) app.decorate("authUserStore", opts.userStore);
+  if (opts.storage) app.decorate("storageAdapter", opts.storage);
+  if (opts.fileStore) app.decorate("fileStore", opts.fileStore);
+  if (opts.fileStore) app.decorate("fileStoreMode", "memory");
+  if (opts.dbClient) {
+    app.decorate("dbClient", opts.dbClient);
+    app.decorate("dbReal", opts.dbReal ?? false);
+  }
+  // 未注入但在测试环境且无真实 DB 时，仍保持默认 Prisma 延迟连接（不主动连，直到被使用）
 
   registerErrorHandler(app);
 
@@ -71,9 +96,20 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     credentials: true,
   });
 
+  // multipart：限制单文件大小与文件数，超出返回统一 413
+  await app.register(multipart, {
+    limits: {
+      fileSize: config.uploadMaxBytes,
+      files: 1,
+      fields: 10,
+    },
+  });
+
+  // JWT 鉴权（app.authenticate）
+  await app.register(authPlugin);
+
   // 健康检查不鉴权，最先注册
   await app.register(async (instance) => registerHealthRoutes(instance), { prefix: "/api/v1" });
-  // 根路径 /health 别名（运维探活常用，避免依赖前缀）
   await app.register(async (instance) => registerHealthRoutes(instance), { prefix: "" });
 
   // 注册学习模块（扩展点）
@@ -93,3 +129,17 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
 
   return app;
 }
+
+/** 默认存储适配器构造（供 health 等使用；实际 files 模块内部也会构造） */
+export function createDefaultStorage(config: AppConfig): StorageAdapter {
+  return new S3StorageAdapter({
+    endpoint: config.s3.endpoint,
+    region: config.s3.region,
+    accessKey: config.s3.accessKey,
+    secretKey: config.s3.secretKey,
+    bucket: config.s3.bucket,
+    forcePathStyle: config.s3.forcePathStyle,
+  });
+}
+
+export { getPrismaClient };

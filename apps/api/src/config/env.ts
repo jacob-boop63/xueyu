@@ -10,41 +10,15 @@ import { z } from "zod";
  *   以及 AI_2_* / OCR_2_* ... 用于「不同场景调用不同模型」。
  */
 
-function collectNumberedProviders(
-  prefix: "AI" | "OCR",
-  env: NodeJS.ProcessEnv,
-): Array<{ name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number }> {
-  const out: Array<{ name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number }> = [];
-  // 扫描形如 AI_1_*, AI_2_* 的键（必须扫描传入的 env，而不是 process.env，便于测试注入）
-  const idxSet = new Set<number>();
-  const re = new RegExp(`^${prefix}_(\\d+)_NAME$`);
-  for (const key of Object.keys(env)) {
-    const m = re.exec(key);
-    if (m) idxSet.add(Number(m[1]));
-  }
-  for (const i of [...idxSet].sort((a, b) => a - b)) {
-    const name = env[`${prefix}_${i}_NAME`];
-    const baseUrl = env[`${prefix}_${i}_BASE_URL`];
-    const apiKey = env[`${prefix}_${i}_API_KEY`];
-    const model = env[`${prefix}_${i}_MODEL`];
-    if (!name || !baseUrl || !apiKey || !model) {
-      // 不完整的编号组直接报错，避免静默跳过导致线上「看起来配了其实没配」
-      throw new Error(
-        `环境变量 ${prefix}_${i}_* 配置不完整：需要 ${prefix}_${i}_NAME / _BASE_URL / _API_KEY / _MODEL 四个都填`,
-      );
-    }
-    out.push({ name, baseUrl, apiKey, model, timeoutMs: env[`${prefix}_${i}_TIMEOUT_MS`] ? Number(env[`${prefix}_${i}_TIMEOUT_MS`]) : undefined });
-  }
-  return out;
-}
-
-const EnvSchema = z.object({
+const ENV_SCHEMA = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   HOST: z.string().default("0.0.0.0"),
   /** 对外访问地址；生产必须 https（数据安全基线 ADR-06） */
   API_BASE_URL: z.string().url().default("http://localhost:3000"),
-  DATABASE_URL: z.string().default("postgresql://xueyu:xueyu_dev_password_change_me@localhost:5432/xueyu?schema=public"),
+  DATABASE_URL: z
+    .string()
+    .default("postgresql://xueyu:xueyu_dev_password_change_me@localhost:5432/xueyu?schema=public"),
   JWT_SECRET: z.string().min(16).default("dev-only-change-me-please-0000"),
   JWT_EXPIRES_IN: z.string().default("7d"),
   CORS_ORIGINS: z.string().default("*"),
@@ -56,10 +30,12 @@ const EnvSchema = z.object({
   S3_ACCESS_KEY: z.string().default("xueyu_minio"),
   S3_SECRET_KEY: z.string().default("xueyu_minio_password"),
   S3_BUCKET: z.string().default("xueyu"),
-  S3_FORCE_PATH_STYLE: z.coerce.boolean().default(true),
+  /** 不能用 z.coerce.boolean()：字符串 "false" 会被当成 true */
+  S3_FORCE_PATH_STYLE: z.enum(["true", "false"]).default("true"),
 
   // ---- 上传限制 ----
   UPLOAD_MAX_BYTES: z.coerce.number().int().default(10 * 1024 * 1024),
+
   /**
    * AI / OCR Provider 模式：
    * - mock：无密钥时默认，返回带「模拟结果」标记的假数据，绝不冒充真实结果
@@ -74,8 +50,9 @@ const EnvSchema = z.object({
   OCR_PROVIDER: z.string().default("auto"),
 });
 
-export type AiProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number };
-export type OcrProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number };
+export type ProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number };
+export type AiProviderConfig = ProviderConfig;
+export type OcrProviderConfig = ProviderConfig;
 
 export interface AppConfig {
   nodeEnv: "development" | "test" | "production";
@@ -97,9 +74,44 @@ export interface AppConfig {
   ocrProviders: OcrProviderConfig[];
 }
 
+/**
+ * 收集编号 Provider 组（AI_1_* / AI_2_* / OCR_1_* …）。
+ * - 只扫描传入的 env（不是 process.env），便于测试注入
+ * - 编号组只要出现任一键就视为「已声明」，缺字段直接抛错（避免静默跳过）
+ */
+export function collectNumberedProviders(prefix: "AI" | "OCR", env: Record<string, string | undefined>): ProviderConfig[] {
+  const out: ProviderConfig[] = [];
+  const idxSet = new Set<number>();
+  const re = new RegExp(`^${prefix}_(\\d+)_(NAME|BASE_URL|API_KEY|MODEL|TIMEOUT_MS)$`);
+  for (const key of Object.keys(env)) {
+    const m = re.exec(key);
+    if (m && env[key] !== undefined && env[key] !== "") idxSet.add(Number(m[1]));
+  }
+  for (const i of [...idxSet].sort((a, b) => a - b)) {
+    const name = env[`${prefix}_${i}_NAME`];
+    const baseUrl = env[`${prefix}_${i}_BASE_URL`];
+    const apiKey = env[`${prefix}_${i}_API_KEY`];
+    const model = env[`${prefix}_${i}_MODEL`];
+    if (!name || !baseUrl || !apiKey || !model) {
+      throw new Error(
+        `环境变量 ${prefix}_${i}_* 配置不完整：需要 ${prefix}_${i}_NAME / _BASE_URL / _API_KEY / _MODEL 四个都填`,
+      );
+    }
+    const timeoutRaw = env[`${prefix}_${i}_TIMEOUT_MS`];
+    out.push({
+      name,
+      baseUrl,
+      apiKey,
+      model,
+      timeoutMs: timeoutRaw ? Number(timeoutRaw) : undefined,
+    });
+  }
+  return out;
+}
+
 /** 从环境变量构建配置（纯函数，便于测试注入） */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  const parsed = EnvSchema.safeParse(env);
+export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
+  const parsed = ENV_SCHEMA.safeParse(env);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
     throw new Error(`环境变量校验失败: ${issues}`);
@@ -133,13 +145,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       accessKey: e.S3_ACCESS_KEY,
       secretKey: e.S3_SECRET_KEY,
       bucket: e.S3_BUCKET,
-      forcePathStyle: e.S3_FORCE_PATH_STYLE,
+      forcePathStyle: e.S3_FORCE_PATH_STYLE === "true",
     },
     uploadMaxBytes: e.UPLOAD_MAX_BYTES,
     aiMode: e.AI_PROVIDER,
     aiProviders,
-    aiTaskAnswerProvider: e.AI_TASK_ANSWER_PROVIDER,
-    aiTaskDocEditProvider: e.AI_TASK_DOC_EDIT_PROVIDER,
+    aiTaskAnswerProvider: e.AI_TASK_ANSWER_PROVIDER || undefined,
+    aiTaskDocEditProvider: e.AI_TASK_DOC_EDIT_PROVIDER || undefined,
     ocrMode: e.OCR_PROVIDER,
     ocrProviders,
   };
@@ -151,6 +163,29 @@ export function resolveAiMode(config: AppConfig): "mock" | "real" {
   if (config.aiMode === "auto") {
     return config.aiProviders.length > 0 ? "real" : "mock";
   }
-  // 指定了具体 Provider 名
   return config.aiProviders.some((p) => p.name === config.aiMode) ? "real" : "mock";
+}
+
+/** 按任务类型解析 AI Provider：显式指定 > 任务指定 > 第一组 */
+export function resolveAiProvider(config: AppConfig, task?: "answer" | "doc_edit"): AiProviderConfig | null {
+  if (resolveAiMode(config) === "mock") return null;
+  const wantName =
+    config.aiMode !== "auto"
+      ? config.aiMode
+      : task === "answer"
+        ? config.aiTaskAnswerProvider
+        : task === "doc_edit"
+          ? config.aiTaskDocEditProvider
+          : undefined;
+  if (wantName) {
+    return config.aiProviders.find((p) => p.name === wantName) ?? null;
+  }
+  return config.aiProviders[0] ?? null;
+}
+
+/** 按名称解析 OCR Provider */
+export function resolveOcrProvider(config: AppConfig): OcrProviderConfig | null {
+  if (config.ocrMode === "mock") return null;
+  if (config.ocrMode === "auto") return config.ocrProviders[0] ?? null;
+  return config.ocrProviders.find((p) => p.name === config.ocrMode) ?? null;
 }

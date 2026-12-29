@@ -1,16 +1,18 @@
 import type { FastifyInstance } from "fastify";
+import { authRoutes } from "./auth/routes.js";
+import { filesRoutes } from "./files/routes.js";
 
 /**
  * 学习模块注册表（扩展点）。
  *
  * 新增学习模块（背单词/学习计划/笔记/考试复习……）步骤：
- *   1. 在 src/modules/<module>/ 下实现 routes.ts，导出一个注册函数（Fastify 插件）
+ *   1. 在 src/modules/<module>/ 下实现 routes.ts，导出注册函数（Fastify 插件）
  *   2. 在本文件 MODULES 数组追加一项 { name, prefix, register }
  *   3. 无需改动 app.ts
  *
  * 模块约定：
  * - 业务路由统一挂在 /api/v1 前缀下；prefix 是模块级前缀
- * - 鉴权统一用 app.authenticate 装饰器（阶段 2 提供）
+ * - 需要登录的路由用 { preHandler: [app.authenticate] }
  */
 export interface LearningModuleRegistration {
   /** 模块唯一标识，用于日志/特性开关 */
@@ -21,10 +23,13 @@ export interface LearningModuleRegistration {
 }
 
 /**
- * 当前已启用的学习模块（阶段 1 只有错题集占位说明，实际路由在阶段 2~7 逐步补齐）。
- * 注意：这里只留注册位，不提前堆空路由。
+ * 已启用的模块（阶段 2：auth + files）。
+ * 错题集（questions/collections）在阶段 4 追加；OCR 在阶段 3 追加。
  */
-const MODULES: LearningModuleRegistration[] = [];
+const MODULES: LearningModuleRegistration[] = [
+  { name: "auth", prefix: "/auth", register: authRoutes },
+  { name: "files", prefix: "/files", register: filesRoutes },
+];
 
 export async function registerModules(app: FastifyInstance): Promise<void> {
   await app.register(

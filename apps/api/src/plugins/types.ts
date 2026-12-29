@@ -1,10 +1,26 @@
 import type { AppConfig } from "../config/env.js";
+import type { AuthUserStore } from "../modules/auth/store.types.js";
+import type { StorageAdapter } from "../adapters/storage/types.js";
+import type { FileStore } from "../modules/files/service.js";
+import type { DbLike } from "../lib/prisma.js";
 
 declare module "fastify" {
   interface FastifyInstance {
     config: AppConfig;
     /** 进程启动时间戳（ms），用于 /health 计算 uptime */
     appStartedAt: number;
+    /** 可注入：用户存储（测试用内存实现；默认走 Prisma） */
+    authUserStore?: AuthUserStore;
+    /** 可注入：对象存储适配器（默认按配置构造 S3 适配器） */
+    storageAdapter?: StorageAdapter;
+    /** 可注入：文件元数据存储（默认 Prisma） */
+    fileStore?: FileStore;
+    /** "memory" 时使用内存文件存储（无 DB 冒烟/测试用） */
+    fileStoreMode?: "memory" | "prisma";
+    /** 可注入：数据库客户端（无 DB 冒烟/测试用桩） */
+    dbClient?: DbLike;
+    /** 数据库是否为真实连接（false 时 /health 标记 database=skipped） */
+    dbReal?: boolean;
   }
 }
 
