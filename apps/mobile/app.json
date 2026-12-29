@@ -18,13 +18,13 @@
     },
     "android": {
       "package": "com.xueyu.app",
-      "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "backgroundColor": "#F7F8FA"
       },
       "permissions": ["CAMERA", "READ_MEDIA_IMAGES"]
     },
     "plugins": [
+      "./plugins/withCleartextTraffic",
       [
         "expo-image-picker",
         {
