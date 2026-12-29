@@ -170,6 +170,8 @@ curl http://localhost:3000/health
 **方式 A：GitHub Actions（推荐，零本地环境）**
 1. 推送仓库到 GitHub，在 Settings → Secrets 添加 `EXPO_PUBLIC_API_BASE_URL`（生产 https 地址）；如需发布签名，再加 `ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD`（不填则 debug 签名，仅内测）。
 2. Actions → `build-android` → Run workflow，完成后下载 Artifacts `xueyu-android-apk`。
+> 逐步操作手册（含建仓库、推送、排错）见 `docs/build-apk-via-github.md`。
+> 当前 GitHub 连接器只能读、**不能建仓库/推送**（403），所以前两步需要你手动执行。
 
 **方式 B：本地构建（需 JDK 17 + Android SDK）**
 ```bash
