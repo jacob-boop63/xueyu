@@ -366,7 +366,7 @@ export function MultiPageReviewScreen({ route, navigation }: Props) {
               {`共 ${pagesIn.length} 页 · 合并后 ${merged.length} 道题${crossPageCount > 0 ? `（其中 ${crossPageCount} 道跨页合并）` : ""}`}
             </AppText>
             <AppText variant="caption" style={{ marginTop: 2, marginBottom: spacing.xs }}>
-              下面显示的是「锐化 + 去手写」后的扫描图，框只是候选：可拖动/缩放/新增/删除后逐题确认。
+              下面显示的是「锐化 + 去手写」后的扫描图，框只是候选：点框选中后可拖动、拖右下角圆点缩放；也可新增/删除后逐题确认。
             </AppText>
 
             {/* 页切换 */}

@@ -157,8 +157,8 @@ function EditableBox({
     </View>
   );
 
-  if (!editable) {
-    // 只读：点框选中（Pressable 只覆盖框本身，不挡图片空白处的点击）
+  // 未选中（或只读）：只用 Pressable 处理「轻点选中」，不拦截拖动 —— 手指落在框上仍可顺畅滚动页面
+  if (!editable || !selected) {
     return (
       <Pressable
         onPress={() => onSelect(box.id)}
@@ -173,6 +173,7 @@ function EditableBox({
     );
   }
 
+  // 选中后：拖动框体移动 + 拖右下角圆点缩放（此时触摸被框接管，优先调整框）
   return (
     <>
       <View
@@ -185,13 +186,11 @@ function EditableBox({
       >
         {labelNode}
       </View>
-      {selected ? (
-        <View
-          {...resizeResponder.panHandlers}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          style={[styles.handle, { left: rect.left + rect.width - 14, top: rect.top + rect.height - 14 }]}
-        />
-      ) : null}
+      <View
+        {...resizeResponder.panHandlers}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        style={[styles.handle, { left: rect.left + rect.width - 14, top: rect.top + rect.height - 14 }]}
+      />
     </>
   );
 }

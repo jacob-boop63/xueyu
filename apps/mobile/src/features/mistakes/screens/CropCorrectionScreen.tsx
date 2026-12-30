@@ -352,7 +352,7 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
 
         <PrimaryButton title="下一步：编辑题目" onPress={onSubmit} disabled={loading || rotating} style={{ marginTop: spacing.sm }} />
         <AppText variant="caption" style={styles.hint}>
-          拖动框可移动，选中后拖右下角圆点缩放；点图片可放大查看扫描增强图；题号可手动修改。识别结果仅为候选，请校对后再保存。
+          点框选中后拖动可移动、拖右下角圆点缩放；点图片可放大查看扫描增强图；题号可手动修改。识别结果仅为候选，请校对后再保存。
         </AppText>
       </ScrollView>
 
