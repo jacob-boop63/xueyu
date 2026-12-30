@@ -62,6 +62,15 @@ const ENV_SCHEMA = z.object({
   LITE_MODE: z.enum(["true", "false"]).default("false"),
   /** LITE_MODE 下上传/导出文件的落盘目录（相对进程工作目录，默认 var/lite） */
   LITE_DATA_DIR: z.string().default("var/lite"),
+  /**
+   * 开发者日志通道（调试用）：true（默认）= 按环境自动开启（LITE_MODE → LITE_DATA_DIR/devlog；非生产 → var/devlog；test/生产不写）；
+   * false = 完全关闭。记录客户端操作/网络日志 + 服务端 OCR 原始 blocks/切题结果/扫描参数/AI 问答，供排查识别问题。
+   */
+  DEV_LOG: z.enum(["true", "false"]).default("true"),
+  /** 调试日志目录（可选，覆盖默认位置；相对进程工作目录） */
+  DEV_LOG_DIR: z.string().optional(),
+  /** GET /api/v1/dev/logs 读取口令（请求头 x-dev-key） */
+  DEV_LOG_KEY: z.string().default("xueyu-dev"),
 });
 
 export type ProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number; lowDetail?: boolean };
@@ -89,6 +98,10 @@ export interface AppConfig {
   /** 本机临时联调模式（内存 + 本地磁盘存储，无需数据库/对象存储） */
   liteMode: boolean;
   liteDataDir: string;
+  /** 调试日志目录（相对 cwd 或绝对路径；null = 未启用） */
+  devLogDir: string | null;
+  /** 读取调试日志的口令（x-dev-key） */
+  devLogKey: string;
 }
 
 /**
@@ -178,6 +191,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ocrProviders,
     liteMode: e.LITE_MODE === "true",
     liteDataDir: e.LITE_DATA_DIR,
+    devLogDir:
+      e.DEV_LOG === "false"
+        ? null
+        : e.DEV_LOG_DIR && e.DEV_LOG_DIR.trim()
+          ? e.DEV_LOG_DIR.trim()
+          : e.LITE_MODE === "true"
+            ? `${e.LITE_DATA_DIR.replace(/[\\/]+$/, "")}/devlog`
+            : e.NODE_ENV === "test" || e.NODE_ENV === "production"
+              ? null
+              : "var/devlog",
+    devLogKey: e.DEV_LOG_KEY,
   };
 }
 

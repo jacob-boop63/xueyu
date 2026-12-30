@@ -8,6 +8,8 @@ import { LoginScreen } from "../../features/auth/screens/LoginScreen.js";
 import { RegisterScreen } from "../../features/auth/screens/RegisterScreen.js";
 import { MistakesHomeScreen } from "../../features/mistakes/screens/MistakesHomeScreen.js";
 import { CaptureScreen } from "../../features/mistakes/screens/CaptureScreen.js";
+import { ScanCameraScreen } from "../../features/mistakes/screens/ScanCameraScreen.js";
+import { ScanPreviewScreen } from "../../features/mistakes/screens/ScanPreviewScreen.js";
 import { CropCorrectionScreen } from "../../features/mistakes/screens/CropCorrectionScreen.js";
 import { MultiPageReviewScreen } from "../../features/mistakes/screens/MultiPageReviewScreen.js";
 import { QuestionConfirmScreen } from "../../features/mistakes/screens/QuestionConfirmScreen.js";
@@ -27,6 +29,8 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 const SCREEN_COMPONENTS: Record<string, React.ComponentType<any>> = {
   Home: MistakesHomeScreen,
   MistakesCapture: CaptureScreen,
+  MistakesScanCamera: ScanCameraScreen,
+  MistakesScanPreview: ScanPreviewScreen,
   MistakesCropCorrection: CropCorrectionScreen,
   MistakesMultiPage: MultiPageReviewScreen,
   MistakesConfirm: QuestionConfirmScreen,

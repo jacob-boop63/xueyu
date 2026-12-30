@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { AppConfig } from "./config/env.js";
 import { loadConfig, resolveAiMode } from "./config/env.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
+import { writeDevLog } from "./lib/devlog.js";
 import { registerHealthRoutes } from "./modules/health/routes.js";
 import { registerModules } from "./modules/index.js";
 import { authPlugin } from "./plugins/auth.js";
@@ -132,6 +133,22 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
 
   // JWT 鉴权（app.authenticate）
   await app.register(authPlugin);
+
+  // 调试日志通道：记录每次 API 请求（方法/路径/状态码/耗时/用户），把手机端操作与服务端处理串成一条链路。
+  // 仅在启用 devlog 的环境生效（LITE_MODE / 非生产开发环境）；日志失败不影响业务。
+  if (config.devLogDir) {
+    app.addHook("onResponse", async (request, reply) => {
+      if (request.url.startsWith("/api/v1/dev/")) return;
+      writeDevLog(config, "server", {
+        kind: "http",
+        method: request.method,
+        url: request.url,
+        status: reply.statusCode,
+        ms: Math.round(reply.elapsedTime),
+        userId: (request as { user?: { sub?: string } }).user?.sub ?? null,
+      });
+    });
+  }
 
   // 健康检查不鉴权，最先注册
   await app.register(async (instance) => registerHealthRoutes(instance), { prefix: "/api/v1" });

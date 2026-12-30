@@ -23,6 +23,8 @@ export const MODULE_REGISTRY: ModuleRouteMeta[] = [
     routes: [
       { name: "Home", title: "学屿 · 错题集" },
       { name: "MistakesCapture", title: "拍照 / 选图上传", headerShown: false },
+      { name: "MistakesScanCamera", title: "扫描拍摄", headerShown: false },
+      { name: "MistakesScanPreview", title: "扫描预览" },
       { name: "MistakesCropCorrection", title: "框选校正" },
       { name: "MistakesMultiPage", title: "多页合并识别" },
       { name: "MistakesConfirm", title: "确认题目" },

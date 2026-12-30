@@ -13,9 +13,14 @@ export type RootStackParamList = {
   // ---- 学习模块：错题集（首个模块） ----
   Home: undefined;
   MistakesCapture: undefined;
-  MistakesCropCorrection: { fileId: string; localUri: string };
+  /** 应用内扫描相机（全屏取景 + 连续连拍）；完成后把照片交回拍摄页自动上传并进入处理 */
+  MistakesScanCamera: { subject?: string };
+  /** 扫描预览（单张）：智能增强/仅裁边/原图对比、左转、重拍、下一步标框 */
+  MistakesScanPreview: { fileId: string; localUri: string; localId?: string; subject?: string };
+  /** 框选校正：preScanned=true 时直接使用传入的扫描增强图（来自扫描预览），不再重复扫描 */
+  MistakesCropCorrection: { fileId: string; localUri: string; preScanned?: boolean; subject?: string };
   /** 多页连排：按拍摄/选择顺序传入多张已上传的页面（第 1 页在前） */
-  MistakesMultiPage: { pages: Array<{ fileId: string; localUri: string }> };
+  MistakesMultiPage: { pages: Array<{ fileId: string; localUri: string }>; subject?: string };
   MistakesCollections: undefined;
   MistakesQuestionDetail: { questionId: string };
   MistakesDocumentEditor: { collectionId: string };
@@ -34,6 +39,8 @@ export type RootStackParamList = {
     questionMedia?: Record<string, { fileId: string; localUri: string }>;
     mode: AiMode;
     provider: string;
+    /** 拍摄页选的学科（默认带入确认页） */
+    subject?: string;
   };
 };
 

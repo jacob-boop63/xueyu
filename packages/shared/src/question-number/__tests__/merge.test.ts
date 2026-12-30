@@ -105,7 +105,7 @@ describe("多级题号 + 多页合并 mergeQuestionsAcrossPages", () => {
     expect(merged.every((q) => q.level === 1)).toBe(true);
   });
 
-  it("首页第一个题号之前的页眉/说明文字被忽略，不并进任何题", () => {
+  it("首页第一个题号之前的页眉/说明文字被忽略，不并进任何题；「一、选择题」是章节标题不算题", () => {
     const blocks = [
       B("h1", "高二数学错题练习卷", 0.02),
       B("h2", "一、选择题（每题 5 分）", 0.04),
@@ -113,11 +113,94 @@ describe("多级题号 + 多页合并 mergeQuestionsAcrossPages", () => {
       B("q2", "2. 下列函数中为奇函数的是", 0.25),
     ];
     const merged = mergeQuestionsAcrossPages([{ pageIndex: 0, blocks }]);
-    // 「一、选择题」是顶级题号，会开启一题；其后 1.、2. 又是顶级题号 → 各自成题
-    expect(merged.map((q) => q.questionNumber)).toEqual(["一", "1", "2"]);
-    expect(merged[0]!.blocks.map((b) => b.blockId)).toEqual(["h2"]);
-    // 页眉 h1 被忽略
-    expect(merged.flatMap((q) => q.blocks.map((b) => b.blockId))).not.toContain("h1");
+    // 「一、选择题（每题5分）」是章节标题：不开启题目也不进任何题
+    expect(merged.map((q) => q.questionNumber)).toEqual(["1", "2"]);
+    const ids = merged.flatMap((q) => q.blocks.map((b) => b.blockId));
+    expect(ids).not.toContain("h1");
+    expect(ids).not.toContain("h2");
+  });
+
+  it("手写答案字母前缀（「D 1、」「C 4、」）不遮挡题号识别", () => {
+    const blocks = [
+      B("b1", "D 1、（25-26 九年级上·莆田·期末）《天工开物》……化学变化的是", 0.1),
+      B("b2", "A. 机杼织布    B. 粉碎矿石", 0.16),
+      B("b3", "C 4、（26-27 九年级上·泉州·期中）化学兴趣小组设计 V 形管……", 0.4),
+      B("b4", "下列关于该实验的说法不正确的是", 0.45),
+    ];
+    const merged = mergeQuestionsAcrossPages([{ pageIndex: 0, blocks }]);
+    expect(merged.map((q) => q.questionNumber)).toEqual(["1", "4"]);
+    expect(merged[1]!.blocks.map((b) => b.blockId)).toEqual(["b3", "b4"]);
+  });
+
+  it("图表刻度/手写分数等裸数字块、页码页脚不当作题号也不进任何题目框", () => {
+    const blocks = [
+      B("q2", "2、（25-26 九年级上·泉州·期末）下列说法正确的是", 0.1),
+      B("d1", "30", 0.3, 0.8),
+      B("d2", "0 3 6 9 12 15 18 21 24", 0.32),
+      B("d3", "25 35 45 55 65", 0.34),
+      B("d4", "0.05%", 0.36, 0.4),
+      B("q3", "3、（25-26 九年级上·莆田·期末）下列说法错误的是", 0.5),
+      B("f1", "试卷第2页（共30页）", 0.97, 0.4),
+    ];
+    const merged = mergeQuestionsAcrossPages([{ pageIndex: 0, blocks }]);
+    expect(merged.map((q) => q.questionNumber)).toEqual(["2", "3"]);
+    const allIds = merged.flatMap((q) => q.blocks.map((b) => b.blockId));
+    // 噪声块（刻度/分数/页码）完全剔除
+    for (const noise of ["d1", "d2", "d3", "d4", "f1"]) expect(allIds).not.toContain(noise);
+    // 题目 2 的框不会因底部页码被撑高
+    expect(merged[0]!.pageBoxes[0]!.bbox.y + merged[0]!.pageBoxes[0]!.bbox.height).toBeLessThan(0.5);
+  });
+
+  it("章节标题「一、物质的变化和性质」「二、空气」不算题，真正的题目从 1、2、… 开始", () => {
+    const blocks = [
+      B("h1", "一、物质的变化和性质", 0.1),
+      B("q1", "1、（25-26 九年级上·莆田·期末）《天工开物》……化学变化的是", 0.15),
+      B("h2", "二、空气", 0.28),
+      B("q2", "2、（25-26 九年级上·泉州·期末）……下列说法正确的是", 0.33),
+    ];
+    const merged = mergeQuestionsAcrossPages([{ pageIndex: 0, blocks }]);
+    expect(merged.map((q) => q.questionNumber)).toEqual(["1", "2"]);
+    const ids = merged.flatMap((q) => q.blocks.map((b) => b.blockId));
+    expect(ids).not.toContain("h1");
+    expect(ids).not.toContain("h2");
+  });
+
+  it("跨页：下一页开头只有很薄一段（≤28% 页高）才并入上一题；一大段开头单独成无号题", () => {
+    // 小尾巴：第二页开头只有两行选项（y 0.01~0.06）→ 并入第 4 题
+    const p0 = [B("a1", "4、（26-27 九年级上·泉州·期中）化学兴趣小组……不正确的是", 0.95)];
+    const p1Small = [B("b1", "A. 该装置更环保", 0.01), B("b2", "B. 白磷燃烧产生大量白烟", 0.04)];
+    const mergedSmall = mergeQuestionsAcrossPages([
+      { pageIndex: 0, blocks: p0 },
+      { pageIndex: 1, blocks: p1Small },
+    ]);
+    expect(mergedSmall).toHaveLength(1);
+    expect(mergedSmall[0]!.questionNumber).toBe("4");
+    expect(mergedSmall[0]!.continued).toBe(true);
+    expect(mergedSmall[0]!.pages).toEqual([0, 1]);
+
+    // 大段开头：第二页开头半页内容（y 0.05~0.45，无顶级题号）→ 不并入第 6 题，单独成无号题
+    const p2 = [
+      B("c1", "6、（26-27 九年级上·福州·期中）某同学改进的测定空气中氧气含量的装置……", 0.43),
+    ];
+    const p3Large = [
+      B("d1", "催化剂。用图 1 装置对比两者的催化效果……", 0.05),
+      B("d2", "温度传感器", 0.1),
+      B("d3", "图 1", 0.2),
+      B("d4", "A. 气球中的气体能使带火星的木条复燃", 0.35),
+      B("d5", "B. 过氧化氢分解会吸收热量", 0.42),
+      B("d6", "9、（25-26 九年级上·泉州·期末）某中学……下列说法正确的是", 0.55),
+    ];
+    const mergedLarge = mergeQuestionsAcrossPages([
+      { pageIndex: 0, blocks: p2 },
+      { pageIndex: 1, blocks: p3Large },
+    ]);
+    expect(mergedLarge.map((q) => q.questionNumber)).toEqual(["6", "", "9"]);
+    // 第 6 题不跨页（不再被半页内容撑大）
+    expect(mergedLarge[0]!.pages).toEqual([0]);
+    expect(mergedLarge[0]!.continued).toBe(false);
+    // 中间的大段单独成无号题，包含 d1~d5
+    expect(mergedLarge[1]!.blocks.map((b) => b.blockId)).toEqual(["d1", "d2", "d3", "d4", "d5"]);
+    expect(mergedLarge[2]!.questionNumber).toBe("9");
   });
 
   it("空输入返回空数组", () => {

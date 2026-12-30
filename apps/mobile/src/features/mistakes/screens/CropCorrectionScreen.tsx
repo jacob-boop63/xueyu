@@ -26,6 +26,7 @@ import { ApiError } from "../../../shared/api/client.js";
 import { recognizePagesApi, scanFileApi } from "../api/ocrApi.js";
 import { getFileUrl } from "../api/mistakesApi.js";
 import { ScanFrameCanvas } from "../components/ScanFrameCanvas.js";
+import { logEvent } from "../../../shared/debug/devLog.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesCropCorrection">;
@@ -36,7 +37,7 @@ type Props = NativeStackScreenProps<RootStackParamList, "MistakesCropCorrection"
  * 裁剪框用 RN 原生 View 叠加（归一化坐标 → 画布像素），不依赖 react-native-svg（保持 Expo 纯托管构建）。
  */
 export function CropCorrectionScreen({ route, navigation }: Props) {
-  const { fileId: initFileId, localUri: initLocalUri } = route.params;
+  const { fileId: initFileId, localUri: initLocalUri, preScanned, subject } = route.params;
   /**
    * 当前生效的图片：一般等于路由传入的 fileId/localUri；
    * 点了「旋转 90° 重新识别」后，会换成旋转并重新上传后的新图片，保证图片、OCR 坐标、裁剪框同一坐标系。
@@ -110,6 +111,13 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
       });
       setRegions(boxes);
       setSelectedId(boxes[0]?.id ?? null);
+      void logEvent("crop_ocr", {
+        fileId,
+        count: boxes.length,
+        numbers: boxes.map((b) => b.questionNumber),
+        mode: res.mode,
+        provider: res.provider,
+      });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "识别失败，请重试");
     } finally {
@@ -125,6 +133,12 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      // 来自「扫描预览」页：传入的就是已经裁边/锐化/去手写后的增强图，直接进入 OCR，不再重复扫描
+      if (preScanned) {
+        setScanNote("已使用扫描预览的增强图（不重复扫描）");
+        setActiveFileId(initFileId);
+        return;
+      }
       setLoading(true);
       try {
         const scan = await scanFileApi({ fileId: initFileId, autoCrop: true, enhance: true, removeInk: true });
@@ -175,7 +189,7 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [initFileId, navigation]);
+  }, [initFileId, navigation, preScanned]);
 
   // 当前图片变化（首次扫描图 / 旋转后的图）→ 拉显示图 + 重新 OCR
   useEffect(() => {
@@ -236,8 +250,9 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
       rawBlocks,
       mode: ocr?.mode ?? "mock",
       provider: ocr?.provider ?? "mock",
+      ...(subject ? { subject } : {}),
     });
-  }, [regions, navigation, activeFileId, activeLocalUri, remoteUri, ocr]);
+  }, [regions, navigation, activeFileId, activeLocalUri, remoteUri, ocr, subject]);
 
   const selected = regions.find((r) => r.id === selectedId) ?? null;
 

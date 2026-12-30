@@ -5,6 +5,7 @@ import { FilesService, createMemoryFileStore, type FileStore } from "./service.j
 import { createPrismaFileStore } from "./store.prisma.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../lib/errors.js";
+import { writeDevLog } from "../../lib/devlog.js";
 import type { StorageAdapter } from "../../adapters/storage/types.js";
 import { S3StorageAdapter } from "../../adapters/storage/s3.js";
 import { LocalFsStorageAdapter, guessMimeByKey } from "../../adapters/storage/local.js";
@@ -55,6 +56,16 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
     // 文件名不采用客户端原名，只取类型；内容由服务端魔数校验
     const buffer = await file.toBuffer();
     const record = await service.directUpload(request.user.sub, buffer, file.mimetype);
+    writeDevLog(app.config, "server", {
+      kind: "file_upload",
+      via: "direct",
+      fileId: record.id,
+      key: record.key,
+      mimeType: record.mimeType,
+      size: record.size,
+      width: record.width,
+      height: record.height,
+    });
     return { data: record };
   });
 
@@ -62,6 +73,15 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const patch = confirmUploadSchema.parse(request.body ?? {});
     const record = await service.confirm(request.user.sub, id, patch);
+    writeDevLog(app.config, "server", {
+      kind: "file_confirm",
+      fileId: record.id,
+      key: record.key,
+      mimeType: record.mimeType,
+      size: record.size,
+      width: record.width,
+      height: record.height,
+    });
     return { data: record };
   });
 
@@ -122,12 +142,29 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
       { srcFileId: id, newFileId: created.id, cropped: scanned.cropped, outW: scanned.width, outH: scanned.height, ms: scanned.durationMs },
       "扫描预处理完成",
     );
+    // 调试日志：扫描参数 + 输出文件（key 对应 LITE_DATA_DIR/files 下的落盘路径）+ 裁切四边形/质量
+    writeDevLog(app.config, "server", {
+      kind: "scan",
+      srcFileId: id,
+      newFileId: created.id,
+      key: created.key,
+      options: { rotate: body.rotate ?? 0, autoCrop: body.autoCrop ?? null, enhance: body.enhance ?? null, removeInk: body.removeInk ?? null },
+      width: created.width ?? scanned.width,
+      height: created.height ?? scanned.height,
+      cropped: scanned.cropped,
+      cropQuad: scanned.cropQuad,
+      quality: scanned.quality,
+      inkRemoved: scanned.inkRemoved,
+      durationMs: scanned.durationMs,
+    });
     return {
       data: {
         fileId: created.id,
         width: created.width ?? scanned.width,
         height: created.height ?? scanned.height,
         cropped: scanned.cropped,
+        /** 裁切四边形（归一化坐标；未裁切时为 null）：可用于在预览里画出检测到的纸页边框 */
+        cropQuad: scanned.cropQuad,
         /** 拍摄质量：ok=false 时移动端提示用户重拍（reason: blurry/too_dark/too_bright/too_small） */
         quality: scanned.quality,
         /** 去彩色手写（红笔/蓝笔/荧光笔）漂白像素占比 */

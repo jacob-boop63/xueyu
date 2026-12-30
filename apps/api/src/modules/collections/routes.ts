@@ -8,6 +8,7 @@ import {
   updateQuestionSchema,
 } from "@xueyu/shared";
 import { AppError } from "../../lib/errors.js";
+import { writeDevLog } from "../../lib/devlog.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { createPrismaQuestionStore } from "./store.prisma.js";
 import { createMemoryQuestionStore, QuestionService } from "./service.js";
@@ -63,6 +64,19 @@ export async function collectionsRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const input = saveQuestionSchema.parse({ ...(request.body as object), collectionId: id });
     const result = await service.saveQuestion(request.user.sub, input);
+    writeDevLog(app.config, "server", {
+      kind: "question_save",
+      collectionId: id,
+      saved: result.saved,
+      questionId: result.saved ? result.question.id : null,
+      questionNumber: input.questionNumber,
+      stemPreview: input.stem.slice(0, 200),
+      optionsCount: input.options.length,
+      sourceImageId: input.sourceImageId ?? null,
+      cropBox: input.cropBox ?? null,
+      rawOcrTextLen: input.rawOcrText?.length ?? 0,
+      duplicateCount: result.duplicates.length,
+    });
     if (!result.saved) {
       // 命中重复且未 force：409 + duplicates，客户端弹「合并/跳过/仍保存」
       return reply.status(409).send({

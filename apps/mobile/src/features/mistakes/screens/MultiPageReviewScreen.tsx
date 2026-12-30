@@ -27,6 +27,7 @@ import { getFileUrl } from "../api/mistakesApi.js";
 import { recognizePagesApi, scanFileApi } from "../api/ocrApi.js";
 import { ScanFrameCanvas, type ScanCanvasBox } from "../components/ScanFrameCanvas.js";
 import { QuestionCropImage } from "../components/QuestionCropImage.js";
+import { logEvent } from "../../../shared/debug/devLog.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesMultiPage">;
@@ -205,6 +206,14 @@ export function MultiPageReviewScreen({ route, navigation }: Props) {
       setSelectedId(list[0]?.id ?? null);
       setPageIndex(list[0]?.pages[0] ?? 0);
       setPhase("ready");
+      void logEvent("multipage_merged", {
+        pages: prepared.length,
+        count: list.length,
+        numbers: list.map((q) => q.questionNumber),
+        crossPage: list.filter((q) => q.pages.length > 1).map((q) => q.questionNumber),
+        mode: res.mode,
+        provider: res.provider,
+      });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "识别失败，请重试");
       setPhase("error");
@@ -321,8 +330,9 @@ export function MultiPageReviewScreen({ route, navigation }: Props) {
       questionMedia,
       mode,
       provider,
+      subject: route.params.subject,
     });
-  }, [merged, pages, rawBlocks, mode, provider, navigation]);
+  }, [merged, pages, rawBlocks, mode, provider, navigation, route.params.subject]);
 
   const busy = phase === "scanning" || phase === "recognizing";
   const selected = merged.find((q) => q.id === selectedId) ?? null;

@@ -3,6 +3,7 @@ import { z } from "zod";
 import sharp from "sharp";
 import type { NormalizedBox } from "@xueyu/shared";
 import { AppError } from "../../lib/errors.js";
+import { writeDevLog } from "../../lib/devlog.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { createPrismaQuestionStore } from "../collections/store.prisma.js";
 import { createMemoryQuestionStore, QuestionService, type QuestionStore } from "../collections/service.js";
@@ -144,6 +145,27 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       "AI 答案解析生成完成",
     );
 
+    // 调试日志：题目输入（题干/选项/裁剪框）+ 是否带图 + 模型输出，便于核对 vision 解析效果
+    writeDevLog(app.config, "server", {
+      kind: "ai_answer",
+      questionId: id,
+      questionNumber: q.questionNumber,
+      stem: q.stem,
+      options: q.options,
+      knowledgePoints: q.knowledgePoints,
+      sourceImageId: q.sourceImageId,
+      cropBox: q.cropBox,
+      withImage: Boolean(questionImage),
+      imageBytes: questionImage ? Math.round((questionImage.base64.length * 3) / 4) : 0,
+      mode: generated.mode,
+      provider: generated.provider,
+      model: generated.model,
+      durationMs: generated.durationMs,
+      cached: generated.cached,
+      warnings: generated.warnings,
+      result: generated.analysis,
+    });
+
     return { data: generated };
   });
 
@@ -165,6 +187,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
     qstore.setAiInputHash?.(id, AnswerAiService.cacheKey(before, afterPatch.aiModel as string));
 
     const updated = await questions.updateQuestion(request.user.sub, id, afterPatch);
+    writeDevLog(app.config, "server", { kind: "ai_answer_apply", questionId: id, fields: Object.keys(afterPatch) });
 
     // 审计日志（before/after 快照，不含 PII；不记录完整题干到日志系统）
     if (qstore.appendAiLog) {

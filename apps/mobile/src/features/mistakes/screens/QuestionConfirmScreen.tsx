@@ -23,6 +23,8 @@ import {
   type SaveQuestionPayload,
 } from "../api/collectionsApi.js";
 import { QuestionCropImage } from "../components/QuestionCropImage.js";
+import { markBatchSaved } from "../state/photoStore.js";
+import { logEvent } from "../../../shared/debug/devLog.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesConfirm">;
@@ -57,7 +59,7 @@ function draftFromOcr(rawText: string, questionNumber: string): { stem: string; 
 }
 
 export function QuestionConfirmScreen({ route, navigation }: Props) {
-  const { fileId, questions, rawText, rawBlocks, mode, provider, questionMedia } = route.params;
+  const { fileId, questions, rawText, rawBlocks, mode, provider, questionMedia, subject: subjectIn } = route.params;
 
   const [idx, setIdx] = useState(0);
   /** 已成功保存的题目下标（多题批量保存时避免重复保存） */
@@ -77,7 +79,7 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
   const [questionNumber, setQuestionNumber] = useState(q0.questionNumber);
   const [stem, setStem] = useState(draft.stem);
   const [optionsText, setOptionsText] = useState(draft.options.join("\n"));
-  const [subject, setSubject] = useState<string>("数学");
+  const [subject, setSubject] = useState<string>(subjectIn || "数学");
   const [questionType, setQuestionType] = useState<QuestionType>("single_choice");
   const [knowledgeText, setKnowledgeText] = useState("");
   const [errorReason, setErrorReason] = useState("");
@@ -168,6 +170,9 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
         }
         setDuplicates([]);
         setSavedToast("已保存到错题集");
+        // 这批照片已整理成错题集：保留 日期-学科 文件夹（否则离开流程时会删除）
+        void markBatchSaved();
+        void logEvent("question_saved", { questionId: result.question.id, questionNumber: result.question.questionNumber, idx });
         // 多题：记录已保存的当前题；还有未保存的则提示继续下一题，否则回列表
         const nextSaved = Array.from(new Set([...savedIdx, idx]));
         setSavedIdx(nextSaved);
@@ -199,6 +204,8 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
         await mergeQuestionApi(targetId, saved.question.id);
         setDuplicates([]);
         setSavedToast("已合并到已有题目");
+        void markBatchSaved();
+        void logEvent("question_merged", { targetId, questionId: saved.question.id });
         navigation.navigate("MistakesCollections");
       } catch (e) {
         setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "合并失败，请重试");

@@ -1,19 +1,27 @@
 import type { NormalizedBox, OcrBlock, QuestionNumberStyle } from "../types/geometry.js";
 import { unionBoxes } from "../types/geometry.js";
 import type { MergedBlockRef, MergedQuestion, PageBlocksInput } from "../types/question-merge.js";
-import { matchQuestionNumber, sortBlocksReadingOrder } from "./detector.js";
+import { matchQuestionNumber, sortBlocksReadingOrder, type QuestionNumberMatch } from "./detector.js";
 
 /**
  * 多页连排 + 多级题号（1. → (1) → ①）合并（纯函数，前后端共用）。
  *
  * 解决两个现实问题：
  * 1. 一道题常有「1. 大题 → (1)(2) 小问 → ① 更小问」的多级结构：
- *    只有最高级题号（1. / 一、/ 第1题）才开启新题；(1) ① 等子题归入当前大题并记入 subQuestions。
+ *    只有最高级题号（1. / 第1题）才开启新题；(1) ① 等子题归入当前大题并记入 subQuestions。
  * 2. 题目大概率跨页：若某页开头（在下一个顶级题号出现之前）是子题或无题号的续行块，
  *    自动并入上一页最后一道题（continued=true，pageBoxes 同时保留两页的裁剪框）。
  *
  * 层级自动适配：若整份文档只出现子级题号（例如通篇只有 (1)(2)(3) 或 ①②③），
  * 会把出现的最小编号层级提升为顶级，避免所有内容都粘成一题。
+ *
+ * 真实照片的 OCR 噪声处理（v0.5.0：修复「小题号/页码/图表数字被当成题号，导致一个框吞掉多道题」）：
+ * - 手写答案字母前缀：OCR 常把「D 1、」「C 4、」并入题号行 → 剥离开头的 A-D 字母后再识别题号；
+ * - 裸数字块（"30"、"0 3 6 9 12…"、"25 35 45 55 65" 等坐标轴刻度/手写分数）不当作题号；
+ * - 页码/页脚（"试卷第2页（共30页）"）与纯数字块不进入任何题目（也不撑大题目框）；
+ * - 「一、物质的变化和性质」「二、空气」「一、选择题」这类型号是章节标题，不当作题目；
+ * - 跨页续接只在「下一页开头未编号内容的纵向高度 ≤ 28% 页高」时才并入上一题；
+ *   如果一整大段（如漏拍一页后的半页内容）直接接在下一页开头，不会硬塞进上一题，而是单独成一题待用户处理。
  */
 
 type Level = 1 | 2 | 3;
@@ -46,17 +54,130 @@ function rawLevelOf(style: QuestionNumberStyle): Level {
   }
 }
 
+/**
+ * 页码 / 纯数字等噪声块：不参与切题、不计入任何题目框。
+ * 例：「试卷第2页（共30页）」「第 3 页 共 12 页」「30」「0 3 6 9 12 15 18」「25 35 45 55 65」「0.05%」
+ */
+export function isNoiseBlock(text: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t) return true;
+  if (/^试卷\s*第\s*\d+\s*页/.test(t)) return true;
+  if (/^第\s*\d+\s*页\s*[（(]?\s*共\s*\d+\s*页/.test(t)) return true;
+  // 纯数字/刻度/百分号/分隔符（图表坐标轴标签、手写分数、选项里的纯数字行等）
+  if (/^[\d\s.,:：%％\/\\\-—~～()（）]+$/.test(t)) return true;
+  return false;
+}
+
+/** 题目特征：问号、括号填空、横线、考试来源年份等 */
+const QUESTION_HINT = /[?？]|（\s*）|\(\s*\)|[_＿]{2,}|[（(]\s*20\d{2}/;
+
+/** 判断「一、xxx」后面的内容是不是章节/大题标题而不是题目 */
+function isHeadingLikeAfter(m: QuestionNumberMatch, after: string, restLines: string): boolean {
+  if (m.style !== "chinese") return false;
+  const afterAll = `${after} ${restLines}`.trim();
+  if (QUESTION_HINT.test(afterAll)) return false;
+  // 去掉结尾的括号说明（如「一、选择题（本题共10小题，每小题3分）」→「选择题」）
+  const core = after.replace(/[（(][^）)]*[）)]\s*$/u, "").trim();
+  if (!core) return true;
+  return core.length <= 16 && !/[，,。；;]/.test(core);
+}
+
+/**
+ * 手写答案字母常被 OCR 并入题号行首（如「D 1、」「C 4、」「BD. 3、」）：
+ * 剥掉开头 1~2 个选项字母 + 空白后，若剩下的是「数字+题号分隔符」，返回剩余部分；否则 null。
+ */
+export function stripLeadingAnswerLetters(text: string): string | null {
+  const m = /^[A-Da-d]{1,2}\s*[、,，.．]?\s+(\d{1,3}\s*[、.．)）])/.exec(text);
+  if (!m) return null;
+  return text.slice(text.length - text.trimStart().length).replace(/^[A-Da-d]{1,2}\s*[、,，.．]?\s+/, "").trimStart();
+}
+
+/** 对单行文本识别「题号行首」：先直接匹配；失败时剥掉手写答案字母前缀再匹配 */
+function matchMarkerOnLine(line: string): { match: QuestionNumberMatch; text: string } | null {
+  let text = line.trimStart();
+  let m = matchQuestionNumber(text);
+  if (!m) {
+    const stripped = stripLeadingAnswerLetters(text);
+    if (stripped) {
+      text = stripped;
+      m = matchQuestionNumber(text);
+    }
+  }
+  if (!m) return null;
+  // 裸数字（"2 已知…"）：在 OCR 块行首几乎都是图表刻度 / 手写分数 / 其他数字，不当作题号
+  if (m.style === "arabic") return null;
+  return { match: m, text };
+}
+
 /** 在单个文本块开头识别题号，并给出题号后的文本 */
 export function matchBlockMarker(text: string): Hit | null {
   const lines = text.split(/\r?\n/);
-  const firstIdx = lines.findIndex((l) => l.trim().length > 0);
-  if (firstIdx === -1) return null;
-  const firstLine = lines[firstIdx]!;
-  const m = matchQuestionNumber(firstLine);
-  if (!m) return null;
-  const trimmed = firstLine.trimStart();
-  const after = [trimmed.slice(m.end), ...lines.slice(firstIdx + 1)].join(" ").trim();
-  return { number: m.number, style: m.style, rawLevel: rawLevelOf(m.style), textAfter: after };
+  const nonEmpty = lines
+    .map((line, index) => ({ line, index }))
+    .filter((x) => x.line.trim().length > 0);
+  if (nonEmpty.length === 0) return null;
+
+  let found: { match: QuestionNumberMatch; text: string; lineIdx: number } | null = null;
+  for (let k = 0; k < Math.min(2, nonEmpty.length); k++) {
+    const { line, index } = nonEmpty[k]!;
+    if (k === 1) {
+      // 只有当第一行是极短噪声（如单独的手写字母 "B"、"D" 或一个词）时才看第二行
+      const first = nonEmpty[0]!.line.trim();
+      if (first.length > 4 || /\d/.test(first)) break;
+    }
+    const hit = matchMarkerOnLine(line);
+    if (hit) {
+      found = { ...hit, lineIdx: index };
+      break;
+    }
+  }
+  if (!found) return null;
+
+  const after = found.text.slice(found.match.end);
+  const restLines = lines.slice(found.lineIdx + 1).map((l) => l.trim());
+  if (isHeadingLikeAfter(found.match, after, restLines.join(" "))) return null;
+  const textAfter = [after, ...restLines].join(" ").replace(/\s+/g, " ").trim();
+  return {
+    number: found.match.number,
+    style: found.match.style,
+    rawLevel: rawLevelOf(found.match.style),
+    textAfter,
+  };
+}
+
+/** 章节/大题标题块（「一、物质的变化和性质」「二、空气」「一、选择题」）：整块忽略，不归入任何题目 */
+export function isSectionHeadingBlock(text: string): boolean {
+  const first = text.split(/\r?\n/).find((l) => l.trim().length > 0);
+  if (!first) return false;
+  const text0 = first.trimStart();
+  const m = matchQuestionNumber(text0);
+  if (!m || m.style !== "chinese") return false;
+  const lines = text.split(/\r?\n/);
+  const idx = lines.findIndex((l) => l.trim().length > 0);
+  const after = text0.slice(m.end);
+  const rest = lines.slice(idx + 1).map((l) => l.trim()).join(" ");
+  return isHeadingLikeAfter(m, after, rest);
+}
+
+/** 跨页续接块的总纵向高度阈值：超过它就不再把下一页开头的内容硬并入上一题 */
+const CONTINUE_MAX_HEIGHT = 0.28;
+
+/**
+ * 修正 OCR 偶尔给出的越界/退化框：如页面最后一行常被报成 y=1.0（高度 0.05），
+ * 直接 clamp 会把高度压成 0（框消失）——这里改为把框整体上移使其刚好落在页内。
+ */
+function fitBox(b: NormalizedBox): NormalizedBox {
+  const width = Math.min(1, Math.max(0, b.width));
+  const height = Math.min(1, Math.max(0, b.height));
+  const x = Math.max(0, Math.min(1 - width, b.x));
+  const y = Math.max(0, Math.min(1 - height, b.y));
+  return { x, y, width, height };
+}
+
+function spanHeight(items: Marked[]): number {
+  if (items.length === 0) return 0;
+  const box = unionBoxes(items.map((m) => m.block.bbox));
+  return box ? box.height : 0;
 }
 
 interface MutableQuestion {
@@ -75,9 +196,16 @@ interface MutableQuestion {
  */
 export function mergeQuestionsAcrossPages(pages: PageBlocksInput[]): MergedQuestion[] {
   // 1) 每页按阅读顺序排序 + 识别块首题号
+  //    噪声块（页码/纯数字刻度）与章节标题块（「一、物质的变化和性质」）在进入切题前就剔除：
+  //    既不开启新题，也不计入任何题目框、不撑大题目框
   const markedPages: Marked[][] = pages.map((p) => {
-    const sorted = sortBlocksReadingOrder(p.blocks);
-    return sorted.map((block) => ({ pageIndex: p.pageIndex, block, hit: matchBlockMarker(block.text) }));
+    const sorted = sortBlocksReadingOrder(p.blocks).filter(
+      (block) => !isNoiseBlock(block.text) && !isSectionHeadingBlock(block.text),
+    );
+    return sorted.map((block) => {
+      const safeBlock: OcrBlock = { ...block, bbox: fitBox(block.bbox) };
+      return { pageIndex: p.pageIndex, block: safeBlock, hit: matchBlockMarker(safeBlock.text) };
+    });
   });
 
   // 2) 计算文档基准层级：把全局出现的最小层级当作 1（只在子题号文档里出现）
@@ -149,13 +277,13 @@ export function mergeQuestionsAcrossPages(pages: PageBlocksInput[]): MergedQuest
 
     if (firstTopIdx === -1) {
       // 整页没有顶级题号
-      if (prevLast) {
-        // 整页都是上一页最后一题的续接（跨页题干/子题）
+      if (prevLast && spanHeight(items) <= CONTINUE_MAX_HEIGHT) {
+        // 只有「薄薄一段」的整页才当作上一题的跨页尾巴（例如只延续了选项或一两行）
         for (const m of items) pushBlock(prevLast, m);
         prevLast.continued = true;
         current = prevLast;
       } else {
-        // 首页且整页没有任何题号：兜底为一题（移动端可手动拆）
+        // 内容较多的无题号页（或首页）：单独成一题（无题号），交给用户处理，避免整页被塞进上一题
         const q = createQuestion("", "unknown", 1);
         for (const m of items) pushBlock(q, m);
         current = q;
@@ -163,11 +291,23 @@ export function mergeQuestionsAcrossPages(pages: PageBlocksInput[]): MergedQuest
       continue;
     }
 
-    // 本页开头到第一个顶级题号之前：若前面已有题目 → 续接上一页最后一道题
-    if (firstTopIdx > 0 && prevLast) {
-      for (let i = 0; i < firstTopIdx; i++) pushBlock(prevLast, items[i]!);
-      prevLast.continued = true;
-      current = prevLast;
+    // 本页开头到第一个顶级题号之前：
+    // - 首页开头（页标题/说明）→ 忽略；
+    // - 只有「薄薄一段」（总高度 ≤ 28% 页高）才续接上一页最后一道题（真正的跨页尾巴）；
+    // - 一整大段（如漏拍一页后直接接续的半页内容）→ 单独成一题，不硬塞给上一题。
+    if (firstTopIdx > 0) {
+      const leading = items.slice(0, firstTopIdx);
+      if (!prevLast) {
+        // 首页开头：忽略（沿用原行为）
+      } else if (spanHeight(leading) <= CONTINUE_MAX_HEIGHT) {
+        for (const m of leading) pushBlock(prevLast, m);
+        prevLast.continued = true;
+        current = prevLast;
+      } else {
+        const q = createQuestion("", "unknown", 1);
+        for (const m of leading) pushBlock(q, m);
+        current = q;
+      }
     }
 
     // 从第一个顶级题号开始：顶级题号开新题，子题号归入当前题

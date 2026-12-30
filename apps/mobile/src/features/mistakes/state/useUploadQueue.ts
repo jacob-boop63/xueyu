@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { loadQueue, newTaskId, saveQueue, type UploadTask } from "../../../shared/storage/uploadQueue.js";
 import { ApiError } from "../../../shared/api/client.js";
 import { compressImage, uploadCompressedImage } from "./uploadFlow.js";
+import { storePhotoToBatch, type PhotoBatch } from "./photoStore.js";
 
 /**
  * 弱网上传队列（本地缓存 + 进度 + 失败重试）：
@@ -45,19 +46,25 @@ export function useUploadQueue() {
     })();
   }, []);
 
-  /** 把一张图片加入队列（自动压缩）；返回 localId */
+  /**
+   * 把一张图片加入队列（自动压缩 → 复制进「日期-学科」批次文件夹 → 登记待上传）；返回 localId。
+   * @param opts.batch 当前拍摄批次：提供后会把这批照片归档到 文档/学屿/错题照片/<日期>-<学科>/
+   */
   const enqueue = useCallback(
     async (
       uri: string,
       width?: number,
       height?: number,
       exif?: Record<string, unknown> | null,
+      opts?: { batch?: PhotoBatch },
     ): Promise<string> => {
       const localId = newTaskId();
       const compressed = await compressImage(uri, width, height, exif);
+      // 归档到批次文件夹（日期+学科）；失败时不阻断上传（退回临时压缩图 uri）
+      const storedUri = opts?.batch ? await storePhotoToBatch(opts.batch, compressed.uri) : compressed.uri;
       const task: UploadItem = {
         localId,
-        localUri: compressed.uri,
+        localUri: storedUri,
         mimeType: compressed.mimeType,
         size: compressed.size,
         width: compressed.width || undefined,
@@ -66,6 +73,7 @@ export function useUploadQueue() {
         attempts: 0,
         createdAt: Date.now(),
         progress: 0,
+        ...(opts?.batch ? { batchId: opts.batch.id } : {}),
       };
       commit((prev) => [...prev, task]);
       return localId;
@@ -140,5 +148,15 @@ export function useUploadQueue() {
     commit((prev) => prev.filter((t) => t.status !== "done"));
   }, [commit]);
 
-  return { items, restored, enqueue, uploadOne, uploadAllPending, retry, remove, clearDone };
+  /** 清空全部队列（切换批次/学科、离开拍摄流程时用） */
+  const clearAll = useCallback(() => {
+    commit(() => []);
+  }, [commit]);
+
+  /** 读取某个任务的最新状态（同步，从 ref 取；上传成功后立刻拿 fileId 用） */
+  const getItem = useCallback((localId: string): UploadItem | undefined => {
+    return itemsRef.current.find((t) => t.localId === localId);
+  }, []);
+
+  return { items, restored, enqueue, uploadOne, uploadAllPending, retry, remove, clearDone, clearAll, getItem };
 }

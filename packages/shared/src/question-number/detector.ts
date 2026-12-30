@@ -138,8 +138,10 @@ function blocksBbox(blocks: OcrBlock[]): NormalizedBox | null {
 export function sortBlocksReadingOrder(blocks: OcrBlock[]): OcrBlock[] {
   return [...blocks].sort((a, b) => {
     const dy = a.bbox.y - b.bbox.y;
-    // 纵向差超过半个行高视为不同行
-    const lineTolerance = Math.max(a.bbox.height, b.bbox.height) * 0.5;
+    // 纵向差超过「较矮那块」的半个行高视为不同行。
+    // 用 min 而不是 max：OCR 常把插图/多行内容返回成很高的块（如高 0.19 的「图2」），
+    // 若用 max 会把它和后面单行题干误判成同一行（按 x 排到题干之后），导致归属错题、把上一题的图框进下一题。
+    const lineTolerance = Math.min(a.bbox.height, b.bbox.height) * 0.5;
     if (Math.abs(dy) > lineTolerance) return dy;
     return a.bbox.x - b.bbox.x;
   });

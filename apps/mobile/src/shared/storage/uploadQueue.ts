@@ -10,7 +10,7 @@ export type UploadStatus = "pending" | "uploading" | "done" | "failed";
 
 export interface UploadTask {
   localId: string;
-  /** 本地压缩后的临时文件 URI（待上传） */
+  /** 本地压缩后的文件 URI（已归档到「日期-学科」文件夹；旧数据可能在缓存目录） */
   localUri: string;
   mimeType: string;
   size: number;
@@ -23,6 +23,8 @@ export interface UploadTask {
   error?: string;
   attempts: number;
   createdAt: number;
+  /** 所属拍摄批次（照片按 日期+学科 文件夹归档，用于按批清理） */
+  batchId?: string;
 }
 
 const QUEUE_KEY = "xueyu.mistakes.uploadQueue.v1";

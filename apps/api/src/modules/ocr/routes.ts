@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { detectQuestionsFromBlocks, mergeQuestionsAcrossPages } from "@xueyu/shared";
 import { AppError } from "../../lib/errors.js";
+import { writeDevLog } from "../../lib/devlog.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { createPrismaFileStore } from "../files/store.prisma.js";
 import { createMemoryFileStore, FilesService } from "../files/service.js";
@@ -141,6 +142,18 @@ export async function ocrRoutes(app: FastifyInstance): Promise<void> {
       "OCR 识别完成",
     );
 
+    // 调试日志：保留 OCR 原始 blocks（文字+坐标）与候选题目，便于排查切题/框位置问题
+    writeDevLog(app.config, "server", {
+      kind: "ocr",
+      fileId: body.fileId,
+      mode: result.mode,
+      provider: result.provider,
+      durationMs: result.durationMs,
+      warnings: result.warnings,
+      blocks: result.blocks,
+      detectedQuestions: result.detectedQuestions,
+    });
+
     return { data: result };
   });
 
@@ -195,9 +208,35 @@ export async function ocrRoutes(app: FastifyInstance): Promise<void> {
         durationMs: result.durationMs,
         warnings: result.warnings,
       });
+      // 调试日志：逐页 OCR 原始 blocks（文字+归一化坐标），含真实用户照片时可直接重放切题算法
+      writeDevLog(app.config, "server", {
+        kind: "ocr_page",
+        pageIndex: i,
+        fileId,
+        mode: result.mode,
+        provider: result.provider,
+        durationMs: result.durationMs,
+        warnings: result.warnings,
+        blocks: result.blocks,
+      });
     }
 
     const merged = mergeQuestionsAcrossPages(pages.map((p, index) => ({ pageIndex: index, blocks: p.blocks })));
+    // 调试日志：合并后的题目结构与每页裁剪框（对应 App 里看到的题目框）
+    writeDevLog(app.config, "server", {
+      kind: "ocr_merged",
+      pageCount: pages.length,
+      merged: merged.map((q) => ({
+        questionNumber: q.questionNumber,
+        style: q.style,
+        level: q.level,
+        pages: q.pages,
+        continued: q.continued,
+        pageBoxes: q.pageBoxes,
+        subQuestions: q.subQuestions.map((s) => s.number),
+        blocks: q.blocks.map((b) => ({ key: b.key, role: b.role, bbox: b.bbox, text: b.text.slice(0, 80) })),
+      })),
+    });
     const allMock = pages.every((p) => p.mode === "mock");
     const mode: "mock" | "real" = allMock ? "mock" : "real";
     const provider = [...new Set(pages.map((p) => p.provider))].join(",");
