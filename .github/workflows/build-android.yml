@@ -23,6 +23,11 @@ on:
       - "packages/shared/**"
       - ".github/workflows/build-android.yml"
 
+# 同一分支只保留最新一次构建：连续推送时自动取消旧 run，避免两个 run 并发抢写同一个 Release tag
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
