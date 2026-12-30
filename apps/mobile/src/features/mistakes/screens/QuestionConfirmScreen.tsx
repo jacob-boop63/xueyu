@@ -56,12 +56,19 @@ function draftFromOcr(rawText: string, questionNumber: string): { stem: string; 
 }
 
 export function QuestionConfirmScreen({ route, navigation }: Props) {
-  const { fileId, localUri, questions, rawText, rawBlocks, mode, provider } = route.params;
+  const { fileId, localUri, questions, rawText, rawBlocks, mode, provider, questionMedia } = route.params;
 
   const [idx, setIdx] = useState(0);
   /** 已成功保存的题目下标（多题批量保存时避免重复保存） */
   const [savedIdx, setSavedIdx] = useState<number[]>([]);
   const q0 = questions[0]!;
+  /**
+   * 多页合并后每道题可能来自不同页：优先用 questionMedia[当前题.id] 的图片与 fileId，
+   * 单页流程没有 questionMedia 时退回顶层 fileId/localUri。
+   */
+  const activeMedia = questionMedia?.[questions[idx]?.id ?? ""];
+  const activeFileId = activeMedia?.fileId ?? fileId;
+  const activeImageUri = activeMedia?.localUri ?? localUri;
 
   // ---- 表单状态（进入可编辑确认页，用户确认后才保存） ----
   // 每道题优先用自己裁剪框内的 OCR 文本块；没有 block 信息时退回整页原文（多题时会重复，用户需编辑）
@@ -127,12 +134,12 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
       tags: tagsText.split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
       rawOcrText: rawText || null,
       cropBox: questions[idx]?.bbox ?? q0.bbox,
-      sourceImageId: fileId,
+      sourceImageId: activeFileId,
       masteryStatus: mastery,
       status: "CONFIRMED",
       force,
     }),
-    [questionNumber, stem, optionsText, subject, questionType, knowledgeText, errorReason, tagsText, rawText, questions, idx, q0.bbox, fileId, mastery],
+    [questionNumber, stem, optionsText, subject, questionType, knowledgeText, errorReason, tagsText, rawText, questions, idx, q0.bbox, activeFileId, mastery],
   );
 
   /** 保存（确认后入库）：命中重复时展示「合并 / 跳过 / 仍保存」 */
@@ -218,7 +225,7 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
           </View>
         ) : null}
 
-        <Image source={{ uri: localUri }} style={styles.image} resizeMode="contain" />
+        <Image source={{ uri: activeImageUri }} style={styles.image} resizeMode="contain" />
 
         <View style={styles.row}>
           {questions.map((item, i) => (

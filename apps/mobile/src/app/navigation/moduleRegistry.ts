@@ -24,6 +24,7 @@ export const MODULE_REGISTRY: ModuleRouteMeta[] = [
       { name: "Home", title: "学屿 · 错题集" },
       { name: "MistakesCapture", title: "拍照 / 选图上传", headerShown: false },
       { name: "MistakesCropCorrection", title: "框选校正" },
+      { name: "MistakesMultiPage", title: "多页合并识别" },
       { name: "MistakesConfirm", title: "确认题目" },
       { name: "MistakesCollections", title: "错题集" },
       { name: "MistakesQuestionDetail", title: "题目详情" },

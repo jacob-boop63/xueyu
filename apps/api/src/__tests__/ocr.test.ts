@@ -216,3 +216,99 @@ describe("OCR 模块路由（注入 Mock，无 Key 可跑通）", () => {
     }
   });
 });
+
+describe("多页连排识别 POST /ocr/recognize-pages", () => {
+  it("两页 OCR → 按 1.→(1)→① 层级归组，并把第 2 页开头的子题续接进第 1 页的大题", async () => {
+    const pageBlocks: Array<Array<{ id: string; text: string; bbox: { x: number; y: number; width: number; height: number }; confidence: number }>> = [
+      [
+        { id: "a1", text: "1. 已知数列 {aₙ} 满足 a₁=1。", bbox: { x: 0.1, y: 0.05, width: 0.8, height: 0.06 }, confidence: 0.95 },
+        { id: "a2", text: "(1) 求 a₂ 的值；", bbox: { x: 0.1, y: 0.13, width: 0.6, height: 0.05 }, confidence: 0.95 },
+        { id: "a3", text: "(2) 求通项公式。", bbox: { x: 0.1, y: 0.2, width: 0.6, height: 0.05 }, confidence: 0.95 },
+      ],
+      [
+        { id: "b1", text: "① 若 bₙ=aₙ+1，求证 bₙ 为等比数列。", bbox: { x: 0.1, y: 0.04, width: 0.8, height: 0.05 }, confidence: 0.95 },
+        { id: "b2", text: "2. 下列说法正确的是（ ）。", bbox: { x: 0.1, y: 0.3, width: 0.8, height: 0.05 }, confidence: 0.95 },
+        { id: "b3", text: "(1) 地球是方的", bbox: { x: 0.1, y: 0.38, width: 0.6, height: 0.05 }, confidence: 0.95 },
+      ],
+    ];
+    let call = 0;
+    const fakeAdapter = {
+      name: "fake-vision",
+      async recognize() {
+        const blocks = pageBlocks[call] ?? [];
+        call += 1;
+        return { blocks, rawText: blocks.map((b) => b.text).join("\n"), provider: "fake-vision", mock: false, durationMs: 3, warnings: [] as string[] };
+      },
+    };
+
+    const app = await buildTestApp({ ocrAdapters: [fakeAdapter as never] });
+    try {
+      const { token } = await registerUser(app, "pages@example.com");
+      const f1 = await seedImage(app, token);
+      const f2 = await seedImage(app, token);
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/v1/ocr/recognize-pages",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { pages: [{ fileId: f1 }, { fileId: f2 }] },
+      });
+      expect(res.statusCode).toBe(200);
+      const data = res.json().data;
+      expect(data.mode).toBe("real");
+      expect(data.pages).toHaveLength(2);
+      expect(data.pages[0].blocks).toHaveLength(3);
+      expect(data.merged).toHaveLength(2);
+
+      const q1 = data.merged[0];
+      expect(q1.questionNumber).toBe("1");
+      expect(q1.continued).toBe(true);
+      expect(q1.pages).toEqual([0, 1]);
+      expect(q1.pageBoxes).toHaveLength(2);
+      expect(q1.pageBoxes[0].pageIndex).toBe(0);
+      expect(q1.pageBoxes[1].pageIndex).toBe(1);
+      expect(q1.subQuestions.map((s: { number: string }) => s.number)).toEqual(["1", "2", "①"]);
+      expect(q1.blocks.map((b: { key: string }) => b.key)).toEqual(["0:a1", "0:a2", "0:a3", "1:b1"]);
+
+      const q2 = data.merged[1];
+      expect(q2.questionNumber).toBe("2");
+      expect(q2.pages).toEqual([1]);
+      expect(q2.continued).toBe(false);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("无真实 Provider 时按页降级 Mock 并标注 mode=mock；未登录 401、越权 404", async () => {
+    const app = await buildTestApp();
+    try {
+      const a = await registerUser(app, "pages-a@example.com");
+      const b = await registerUser(app, "pages-b@example.com");
+      const f1 = await seedImage(app, a.token);
+      const f2 = await seedImage(app, a.token);
+
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/v1/ocr/recognize-pages",
+        headers: { authorization: `Bearer ${a.token}` },
+        payload: { pages: [{ fileId: f1 }, { fileId: f2 }] },
+      });
+      expect(res.statusCode).toBe(200);
+      const data = res.json().data;
+      expect(data.mode).toBe("mock");
+      expect(data.pages).toHaveLength(2);
+      expect(data.merged.length).toBeGreaterThan(0);
+
+      const noAuth = await app.inject({ method: "POST", url: "/api/v1/ocr/recognize-pages", payload: { pages: [{ fileId: f1 }] } });
+      expect(noAuth.statusCode).toBe(401);
+      const other = await app.inject({
+        method: "POST",
+        url: "/api/v1/ocr/recognize-pages",
+        headers: { authorization: `Bearer ${b.token}` },
+        payload: { pages: [{ fileId: f1 }] },
+      });
+      expect(other.statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+});

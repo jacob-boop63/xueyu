@@ -72,12 +72,22 @@ export function CaptureScreen({ navigation }: Props) {
     await handleAssets(res.assets.map((a) => ({ uri: a.uri, width: a.width, height: a.height, exif: a.exif ?? null })));
   }, [handleAssets]);
 
-  /** 进入框选校正：对每个已上传完成的图片进行 OCR 与人工校正（逐张） */
+  /**
+   * 进入识别校正：
+   * - 1 张：沿用单页框选校正页
+   * - 多张：进入「多页合并识别」页（按拍摄顺序连排，自动识别多级题号 (1)① 并合并跨页题目）
+   */
   const startCorrection = useCallback(() => {
     const done = itemsRef.current.filter((i) => i.status === "done" && i.fileId);
     if (done.length === 0) return;
-    const first = done[0]!;
-    navigation.navigate("MistakesCropCorrection", { fileId: first.fileId!, localUri: first.localUri });
+    if (done.length === 1) {
+      const only = done[0]!;
+      navigation.navigate("MistakesCropCorrection", { fileId: only.fileId!, localUri: only.localUri });
+      return;
+    }
+    navigation.navigate("MistakesMultiPage", {
+      pages: done.map((i) => ({ fileId: i.fileId!, localUri: i.localUri })),
+    });
   }, [navigation]);
 
   const pendingCount = items.filter((i) => i.status === "pending" || i.status === "failed").length;

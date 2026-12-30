@@ -252,3 +252,12 @@ npx eas-cli build -p ios --profile production    # iOS 需 Apple 开发者签名
   - App 首页静默检查 `/releases/latest`，发现新版本弹出提示 → 用浏览器打开 APK 直链下载，下载后点开即可覆盖安装（数据保留；不做静默安装）。
   - **前提：仓库需为 Public**（匿名请求 GitHub API 才能读到 release；私有仓库会得到 404，App 会提示「更新通道不可用」）。升级版本 → 改 `apps/mobile/app.json` 的 `version` 并推送，CI 自动出包并更新 latest release。
 - **发版流程**：改 `version` → push 到 main（触发 build-android）→ 等绿色 → 手机上打开 App → 首页「检查更新」→ 发现新版本 → 下载覆盖安装（首次升级到 0.2.0 需手动装一次新包）。
+
+## 11. 多级题号 + 多页连排 + 拍摄质量检测（v0.3.0）
+
+- **层级题号**（`packages/shared/src/question-number/merge.ts` `mergeQuestionsAcrossPages`）：`1.` / `一、` / `第1题` 是顶级题号（开新题）；`(1)`、`[1]` 是二级；`①` 是三级——子题都归入当前大题并记录在 `subQuestions`。若整份文档只出现子级题号（如通篇 `(1)(2)` 或 `①②`），会自动把最底层级提升为顶级，避免所有内容粘成一题。
+- **多页连排**：`POST /api/v1/ocr/recognize-pages`（`pages: [{fileId}]`，最多 8 页）逐页 OCR → 合并：**下一页开头（在第一个顶级题号出现之前）的子题/无题号续行，自动并入上一页最后一道题**（`continued=true`，`pageBoxes` 每页一条裁剪框）；整页无题号的续页也并入。返回 `pages[]` 与 `merged[]`。
+- **移动端多页流程**：上传 ≥2 张时点「去识别并校正」进入 `MultiPageReviewScreen`：逐页扫描增强 → 清晰度检测 → 多页识别合并 → 页切换预览（框随题高亮，跨页题标「跨页」）→ 可改题号/移除误判题 → 逐题确认保存（确认页通过 `questionMedia` 按题切换对应页图片）。单张仍走框选校正页，但也改为调用 `recognize-pages` 单页模式，同样获得层级归组。
+- **拍摄质量检测（提示重拍）**：`/files/:id/scan` 返回 `quality { ok, blurScore, brightness, reason }`：拉普拉斯方差 < 100 → `blurry`；亮度 < 45 → `too_dark`；亮度 > 246 且几乎无纹理 → `too_bright`；短边 < 480px → `too_small`。单页/多页在扫描后都会弹窗「照片不够清晰，建议重拍」（可去重拍，也可坚持继续并在页面顶部提示结果可能不准）。
+- **去彩色手写**：`scan` 默认 `removeInk: true` —— 把高饱和度彩色像素（红笔批改、蓝笔、荧光笔等）漂白；**黑色/铅笔手写与印刷体无法靠颜色区分**，仍需在确认页人工整理或 AI「去手写」提示词处理（诚实限制）。
+- 测试：shared 50（新增 6 个层级/跨页合并单测）+ api 101（新增识别质量/去红笔/多页接口测试）。

@@ -9,6 +9,7 @@ import { RegisterScreen } from "../../features/auth/screens/RegisterScreen.js";
 import { MistakesHomeScreen } from "../../features/mistakes/screens/MistakesHomeScreen.js";
 import { CaptureScreen } from "../../features/mistakes/screens/CaptureScreen.js";
 import { CropCorrectionScreen } from "../../features/mistakes/screens/CropCorrectionScreen.js";
+import { MultiPageReviewScreen } from "../../features/mistakes/screens/MultiPageReviewScreen.js";
 import { QuestionConfirmScreen } from "../../features/mistakes/screens/QuestionConfirmScreen.js";
 import { CollectionsScreen } from "../../features/mistakes/screens/CollectionsScreen.js";
 import { QuestionDetailScreen } from "../../features/mistakes/screens/QuestionDetailScreen.js";
@@ -27,6 +28,7 @@ const SCREEN_COMPONENTS: Record<string, React.ComponentType<any>> = {
   Home: MistakesHomeScreen,
   MistakesCapture: CaptureScreen,
   MistakesCropCorrection: CropCorrectionScreen,
+  MistakesMultiPage: MultiPageReviewScreen,
   MistakesConfirm: QuestionConfirmScreen,
   MistakesCollections: CollectionsScreen,
   MistakesQuestionDetail: QuestionDetailScreen,

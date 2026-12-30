@@ -65,6 +65,56 @@ describe("文档扫描预处理 scanDocument", () => {
     expect(meta.space).toBe("srgb");
   });
 
+  it("拍摄质量评估：清晰图 ok；模糊/过暗提示原因", async () => {
+    const photo = await makeSyntheticPhoto();
+    const sharpRes = await scanDocument(photo, {});
+    expect(sharpRes.quality.ok).toBe(true);
+    expect(sharpRes.quality.reason).toBeNull();
+    expect(sharpRes.quality.blurScore).toBeGreaterThan(100);
+
+    const blurred = await sharp(photo).blur(6).jpeg().toBuffer();
+    const blurRes = await scanDocument(blurred, {});
+    expect(blurRes.quality.ok).toBe(false);
+    expect(blurRes.quality.reason).toBe("blurry");
+
+    const dark = await sharp(photo).modulate({ brightness: 0.15 }).jpeg().toBuffer();
+    const darkRes = await scanDocument(dark, {});
+    expect(darkRes.quality.ok).toBe(false);
+    expect(darkRes.quality.reason).toBe("too_dark");
+  });
+
+  it("去彩色手写：红笔笔迹被漂白；关闭 removeInk 时保留（变灰）", async () => {
+    // 白底 + 中央一块红色“批改”+ 一些黑色印刷字条
+    const svg = `<svg width="800" height="600" xmlns="http://www.w3.org/2000/svg">
+      <rect width="100%" height="100%" fill="#ffffff"/>
+      <rect x="150" y="120" width="420" height="16" fill="#222"/>
+      <rect x="150" y="170" width="360" height="16" fill="#222"/>
+      <rect x="300" y="300" width="200" height="120" fill="#e02020"/>
+    </svg>`;
+    const photo = await sharp(Buffer.from(svg)).jpeg().toBuffer();
+
+    // 取输出图中央（原红块位置）的像素均值；注意 sharp 的 stats() 作用在输入原图、会忽略 extract，需用 raw 手算
+    const centerMean = async (buf: Buffer): Promise<number> => {
+      const { data, info } = await sharp(buf)
+        .extract({ left: 380, top: 345, width: 40, height: 30 })
+        .greyscale()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let sum = 0;
+      for (let i = 0; i < info.width * info.height; i++) sum += data[i]!;
+      return sum / (info.width * info.height);
+    };
+
+    const cleaned = await scanDocument(photo, { autoCrop: false, enhance: true, removeInk: true });
+    expect(cleaned.inkRemoved).toBeGreaterThan(0.01);
+    expect(await centerMean(cleaned.buffer)).toBeGreaterThan(235);
+
+    const kept = await scanDocument(photo, { autoCrop: false, enhance: true, removeInk: false });
+    expect(kept.inkRemoved).toBe(0);
+    // 红色转灰度后约 100 左右，明显暗于纸白
+    expect(await centerMean(kept.buffer)).toBeLessThan(170);
+  });
+
   it("损坏/非图片字节抛出明确错误", async () => {
     await expect(scanDocument(Buffer.from("not-an-image"))).rejects.toThrow();
   });

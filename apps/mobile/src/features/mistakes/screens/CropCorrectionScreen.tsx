@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Dimensions,
   Image,
   PanResponder,
@@ -23,7 +24,7 @@ import {
 import { AppText, ErrorBanner, PrimaryButton } from "../../../shared/components/Theme.js";
 import { colors, radius, spacing } from "../../../shared/theme.js";
 import { ApiError } from "../../../shared/api/client.js";
-import { recognizeApi, scanFileApi } from "../api/ocrApi.js";
+import { recognizePagesApi, scanFileApi } from "../api/ocrApi.js";
 import { getFileUrl } from "../api/mistakesApi.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
@@ -81,19 +82,38 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const res = await recognizeApi({ fileId });
-      setOcr(res);
-      setRegions(
-        res.detectedQuestions.map((d) => ({
-          id: d.id,
-          questionNumber: d.questionNumber,
-          style: d.style,
-          bbox: d.bbox,
-          confidence: d.confidence,
-          blockIds: d.blockIds,
-        })),
-      );
-      setSelectedId(res.detectedQuestions[0]?.id ?? null);
+      // 用「多页识别接口」的单页模式：按 1.→(1)→① 层级归组，大题框覆盖它的全部小问（(1)① 不再被拆成独立题）
+      const res = await recognizePagesApi({ pages: [{ fileId }] });
+      const page = res.pages[0];
+      const merged = res.merged;
+      const boxes = merged
+        .map((q) => {
+          const pb = q.pageBoxes.find((p) => p.pageIndex === 0);
+          if (!pb) return null;
+          return {
+            id: q.id,
+            questionNumber: q.questionNumber,
+            style: q.style,
+            bbox: pb.bbox,
+            confidence: 0.9,
+            blockIds: q.blocks.filter((b) => b.pageIndex === 0).map((b) => b.blockId),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      setOcr({
+        fileId,
+        imageWidth: null,
+        imageHeight: null,
+        blocks: page?.blocks ?? [],
+        rawText: page?.rawText ?? "",
+        detectedQuestions: boxes,
+        mode: res.mode,
+        provider: res.provider,
+        durationMs: page?.durationMs ?? 0,
+        warnings: page?.warnings ?? [],
+      });
+      setRegions(boxes);
+      setSelectedId(boxes[0]?.id ?? null);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "识别失败，请重试");
     } finally {
@@ -111,13 +131,43 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     (async () => {
       setLoading(true);
       try {
-        const scan = await scanFileApi({ fileId: initFileId, autoCrop: true, enhance: true });
+        const scan = await scanFileApi({ fileId: initFileId, autoCrop: true, enhance: true, removeInk: true });
         if (cancelled) return;
-        setScanNote(
-          scan.cropped
-            ? `已自动裁切纸页并增强清晰度（${scan.width}×${scan.height}）`
-            : "已做清晰度增强（未检测到纸页边框，未裁切）",
-        );
+        // 拍摄质量检测：模糊/过暗/过曝/分辨率太小 → 弹窗建议重拍（可坚持继续）
+        if (scan.quality && scan.quality.ok === false) {
+          const reasonMap: Record<string, string> = {
+            blurry: "画面模糊",
+            too_dark: "光线太暗",
+            too_bright: "画面过曝",
+            too_small: "分辨率太小",
+          };
+          const reason = reasonMap[scan.quality.reason ?? ""] ?? "不够清晰";
+          const proceed = await new Promise<boolean>((resolve) => {
+            Alert.alert(
+              "照片不够清晰，建议重拍",
+              `检测到：${reason}。\n正对纸页、光线充足、拿稳手机会更准。`,
+              [
+                { text: "仍然继续", onPress: () => resolve(true) },
+                { text: "去重拍", style: "cancel", onPress: () => resolve(false) },
+              ],
+              { cancelable: false },
+            );
+          });
+          if (cancelled) return;
+          if (!proceed) {
+            setLoading(false);
+            setScanNote("已选择重拍，请返回拍摄页重新拍照");
+            navigation.navigate("MistakesCapture");
+            return;
+          }
+          setScanNote("照片清晰度不足，已按你的选择继续识别（结果可能不准）");
+        } else {
+          setScanNote(
+            scan.cropped
+              ? `已自动裁切纸页并增强清晰度（${scan.width}×${scan.height}）`
+              : "已做清晰度增强（未检测到纸页边框，未裁切）",
+          );
+        }
         setActiveFileId(scan.fileId);
       } catch {
         if (cancelled) return;
@@ -128,7 +178,7 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [initFileId]);
+  }, [initFileId, navigation]);
 
   // 当前图片变化（首次扫描图 / 旋转后的图）→ 拉显示图 + 重新 OCR
   useEffect(() => {

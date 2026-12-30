@@ -86,6 +86,8 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
     rotate: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
     autoCrop: z.boolean().optional(),
     enhance: z.boolean().optional(),
+    /** 去彩色手写（红笔/蓝笔等彩色笔迹漂白），默认 true */
+    removeInk: z.boolean().optional(),
   });
 
   app.post("/:id/scan", auth, async (request) => {
@@ -104,7 +106,12 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
 
     let scanned;
     try {
-      scanned = await scanDocument(input, { rotate: body.rotate, autoCrop: body.autoCrop, enhance: body.enhance });
+      scanned = await scanDocument(input, {
+        rotate: body.rotate,
+        autoCrop: body.autoCrop,
+        enhance: body.enhance,
+        removeInk: body.removeInk,
+      });
     } catch {
       throw AppError.badRequest("图片无法处理（格式不支持或已损坏）");
     }
@@ -121,6 +128,10 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
         width: created.width ?? scanned.width,
         height: created.height ?? scanned.height,
         cropped: scanned.cropped,
+        /** 拍摄质量：ok=false 时移动端提示用户重拍（reason: blurry/too_dark/too_bright/too_small） */
+        quality: scanned.quality,
+        /** 去彩色手写（红笔/蓝笔/荧光笔）漂白像素占比 */
+        inkRemoved: scanned.inkRemoved,
         durationMs: scanned.durationMs,
       },
     };

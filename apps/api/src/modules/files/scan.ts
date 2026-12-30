@@ -17,6 +17,22 @@ export interface ScanOptions {
   autoCrop?: boolean;
   /** 是否做扫描增强（灰度 + 归一化 + 锐化，默认 true） */
   enhance?: boolean;
+  /**
+   * 是否做「去彩色手写」处理（默认 true）：把高饱和度的彩色笔迹（红笔批改、蓝笔/荧光笔等）
+   * 漂白成纸白。注意：只对彩色笔迹有效，黑色/铅笔手写与印刷体无法靠颜色区分，仍需人工/AI 整理。
+   */
+  removeInk?: boolean;
+}
+
+/** 拍摄质量评估（在缩略灰度图上计算）：用于提示用户「照片不够清晰，建议重拍」 */
+export interface ScanQuality {
+  ok: boolean;
+  /** 拉普拉斯方差（越大越清晰）；明显模糊时通常 < 100 */
+  blurScore: number;
+  /** 平均亮度 0~255 */
+  brightness: number;
+  /** 不合格原因（ok=true 时为 null） */
+  reason: "blurry" | "too_dark" | "too_bright" | "too_small" | null;
 }
 
 export interface ScanResult {
@@ -28,6 +44,10 @@ export interface ScanResult {
   cropped: boolean;
   /** 裁切四边形（归一化 0~1，相对摆正后的原图；未裁切时为 null） */
   cropQuad: Array<{ x: number; y: number }> | null;
+  /** 拍摄质量（模糊/过暗/过曝/分辨率太小） */
+  quality: ScanQuality;
+  /** 去彩色手写漂白的像素占比（0~1） */
+  inkRemoved: number;
   durationMs: number;
 }
 
@@ -344,6 +364,54 @@ function warpQuad(src: Buffer, sw: number, sh: number, q: Quad, ow: number, oh: 
   return out;
 }
 
+/** 拉普拉斯方差（清晰度）：值越小越模糊 */
+function laplacianVariance(gray: Buffer, w: number, h: number): number {
+  let sum = 0;
+  let sum2 = 0;
+  let n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const lap = 4 * gray[i]! - gray[i - 1]! - gray[i + 1]! - gray[i - w]! - gray[i + w]!;
+      sum += lap;
+      sum2 += lap * lap;
+      n += 1;
+    }
+  }
+  if (n === 0) return 0;
+  const mean = sum / n;
+  return Math.max(0, sum2 / n - mean * mean);
+}
+
+/**
+ * 去彩色手写：把高饱和度的彩色像素（红笔/蓝笔/荧光笔等）漂白。
+ * 印刷体黑字与纸张都是低饱和度，不会被误伤；灰色彩色印刷（如彩色底纹）饱和度低也会保留。
+ * @returns 被漂白的像素占比
+ */
+function removeColoredInk(rgb: Buffer, w: number, h: number): number {
+  const total = w * h;
+  let removed = 0;
+  for (let i = 0; i < total; i++) {
+    const o = i * 3;
+    const r = rgb[o]!;
+    const g = rgb[o + 1]!;
+    const b = rgb[o + 2]!;
+    const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
+    // 饱和度高（彩色）+ 足够亮（不是深色印刷字）→ 判为彩色笔迹，漂白为纸白
+    if (mx > 55 && mx - mn > 45) {
+      const sat = (mx - mn) / mx;
+      if (sat > 0.38) {
+        rgb[o] = 255;
+        rgb[o + 1] = 255;
+        rgb[o + 2] = 255;
+        removed += 1;
+      }
+    }
+  }
+  return total > 0 ? removed / total : 0;
+}
+
 /**
  * 扫描预处理主入口。
  * @param input 原图字节（JPEG/PNG/WebP）
@@ -353,6 +421,7 @@ export async function scanDocument(input: Buffer, opts: ScanOptions = {}): Promi
   const rotateDeg = opts.rotate ?? 0;
   const doCrop = opts.autoCrop !== false;
   const doEnhance = opts.enhance !== false;
+  const doRemoveInk = opts.removeInk !== false;
 
   // 1) EXIF 自动摆正（sharp().rotate() 无参 = 按 EXIF Orientation 旋转）；再叠加手动旋转
   let oriented: Buffer;
@@ -385,8 +454,47 @@ export async function scanDocument(input: Buffer, opts: ScanOptions = {}): Promi
       height: meta.height ?? srcH,
       cropped: false,
       cropQuad: null,
+      quality: { ok: true, blurScore: 0, brightness: 0, reason: null },
+      inkRemoved: 0,
       durationMs: Date.now() - t0,
     };
+  }
+
+  // 2.5) 拍摄质量评估（缩略灰度图）：清晰度 = 拉普拉斯方差，亮度 = 均值，分辨率 = 摆正后原图短边
+  const orientedMeta = await sharp(oriented).metadata();
+  const origW = orientedMeta.width ?? srcW;
+  const origH = orientedMeta.height ?? srcH;
+  let quality: ScanQuality = { ok: true, blurScore: 0, brightness: 0, reason: null };
+  try {
+    const qual = await sharp(oriented)
+      .resize({ width: DETECT_WIDTH, withoutEnlargement: true })
+      .greyscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const qw = qual.info.width;
+    const qh = qual.info.height;
+    let sum = 0;
+    for (let i = 0; i < qual.data.length; i++) sum += qual.data[i]!;
+    const brightness = qual.data.length > 0 ? sum / qual.data.length : 0;
+    const blurScore = laplacianVariance(qual.data, qw, qh);
+    let reason: ScanQuality["reason"] = null;
+    if (brightness < 45) reason = "too_dark";
+    else if (Math.min(origW, origH) < 480) reason = "too_small";
+    else if (brightness > 246 && blurScore < 15) reason = "too_bright";
+    else if (blurScore < 100) reason = "blurry";
+    quality = { ok: reason === null, blurScore: Math.round(blurScore * 10) / 10, brightness: Math.round(brightness * 10) / 10, reason };
+  } catch {
+    quality = { ok: true, blurScore: 0, brightness: 0, reason: null };
+  }
+
+  // 2.6) 去彩色手写（在裁切/增强前的 RGB 上做；只漂白高饱和彩色笔迹）
+  let inkRemoved = 0;
+  if (doRemoveInk) {
+    try {
+      inkRemoved = Math.round(removeColoredInk(bounded.data, srcW, srcH) * 1000) / 1000;
+    } catch {
+      inkRemoved = 0;
+    }
   }
 
   // 3) 纸页检测（缩略灰度图）
@@ -458,6 +566,8 @@ export async function scanDocument(input: Buffer, opts: ScanOptions = {}): Promi
     height: out.info.height,
     cropped,
     cropQuad: cropped && quadNorm ? [quadNorm.tl, quadNorm.tr, quadNorm.br, quadNorm.bl] : null,
+    quality,
+    inkRemoved,
     durationMs: Date.now() - t0,
   };
 }

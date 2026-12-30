@@ -14,6 +14,8 @@ export type RootStackParamList = {
   Home: undefined;
   MistakesCapture: undefined;
   MistakesCropCorrection: { fileId: string; localUri: string };
+  /** 多页连排：按拍摄/选择顺序传入多张已上传的页面（第 1 页在前） */
+  MistakesMultiPage: { pages: Array<{ fileId: string; localUri: string }> };
   MistakesCollections: undefined;
   MistakesQuestionDetail: { questionId: string };
   MistakesDocumentEditor: { collectionId: string };
@@ -23,8 +25,13 @@ export type RootStackParamList = {
     localUri: string;
     questions: DetectedQuestion[];
     rawText: string;
-    /** OCR 文本块 id → 文本（按题裁剪用） */
+    /** OCR 文本块 id → 文本（按题裁剪用；多页时键为 `${pageIndex}:${blockId}`） */
     rawBlocks?: Record<string, string>;
+    /**
+     * 多页合并确认用：每道题可能来自不同页 → 覆盖该题所用的图片。
+     * key = question.id；没有对应条目时退回顶层的 fileId/localUri。
+     */
+    questionMedia?: Record<string, { fileId: string; localUri: string }>;
     mode: AiMode;
     provider: string;
   };

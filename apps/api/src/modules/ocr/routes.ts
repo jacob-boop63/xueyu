@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { detectQuestionsFromBlocks } from "@xueyu/shared";
+import { detectQuestionsFromBlocks, mergeQuestionsAcrossPages } from "@xueyu/shared";
 import { AppError } from "../../lib/errors.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { createPrismaFileStore } from "../files/store.prisma.js";
@@ -23,6 +23,13 @@ const recognizeSchema = z.object({
       height: z.number().min(0).max(1),
     })
     .optional(),
+});
+
+/** 多页连排识别请求：按页顺序传入（建议传扫描增强后的图片），服务端逐页 OCR 后做层级+跨页合并 */
+const recognizePagesSchema = z.object({
+  pages: z.array(z.object({ fileId: z.string().min(1) })).min(1).max(8),
+  language: z.string().max(20).optional(),
+  provider: z.string().max(64).optional(),
 });
 
 const detectSchema = z.object({
@@ -135,6 +142,72 @@ export async function ocrRoutes(app: FastifyInstance): Promise<void> {
     );
 
     return { data: result };
+  });
+
+  /**
+   * 多页连排识别：逐页 OCR → 按 1.→(1)→① 层级归组 → 跨页续接的块并入同一道题。
+   * 返回每页的 blocks（含页码顺序）与合并后的 merged（含每页裁剪框 pageBoxes）。
+   */
+  app.post("/recognize-pages", auth, async (request) => {
+    const body = recognizePagesSchema.parse(request.body);
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+
+    const pages: Array<{
+      fileId: string;
+      blocks: Awaited<ReturnType<typeof ocrService.recognize>>["blocks"];
+      rawText: string;
+      mode: "mock" | "real";
+      provider: string;
+      durationMs: number;
+      warnings: string[];
+    }> = [];
+
+    for (let i = 0; i < body.pages.length; i++) {
+      const fileId = body.pages[i]!.fileId;
+      let file: { record: { mimeType: string; width: number | null; height: number | null }; buffer: Buffer };
+      try {
+        file = await files.readObject(request.user.sub, fileId);
+      } catch (e) {
+        if (e instanceof AppError) throw e;
+        throw AppError.upstream(`读取第 ${i + 1} 页图片失败，请稍后重试`);
+      }
+      if (file.buffer.byteLength === 0) throw AppError.badRequest(`第 ${i + 1} 页图片内容为空`);
+      if (!allowed.includes(file.record.mimeType)) {
+        throw AppError.unsupportedMedia(`第 ${i + 1} 页仅支持 JPG/PNG/WebP 图片识别`);
+      }
+      const result = await ocrService.recognize({
+        fileId,
+        input: {
+          buffer: file.buffer,
+          mimeType: file.record.mimeType,
+          width: file.record.width,
+          height: file.record.height,
+          language: body.language,
+        },
+        providerName: body.provider,
+      });
+      pages.push({
+        fileId,
+        blocks: result.blocks,
+        rawText: result.rawText,
+        mode: result.mode,
+        provider: result.provider,
+        durationMs: result.durationMs,
+        warnings: result.warnings,
+      });
+    }
+
+    const merged = mergeQuestionsAcrossPages(pages.map((p, index) => ({ pageIndex: index, blocks: p.blocks })));
+    const allMock = pages.every((p) => p.mode === "mock");
+    const mode: "mock" | "real" = allMock ? "mock" : "real";
+    const provider = [...new Set(pages.map((p) => p.provider))].join(",");
+
+    request.log.info(
+      { pageCount: pages.length, mode, mergedCount: merged.length, continuedCount: merged.filter((q) => q.continued).length },
+      "OCR 多页连排识别完成",
+    );
+
+    return { data: { mode, provider, pages, merged } };
   });
 
   app.post("/detect-questions", auth, async (request) => {
