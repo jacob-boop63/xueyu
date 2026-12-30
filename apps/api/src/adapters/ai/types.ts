@@ -1,6 +1,13 @@
 import type { AnswerAnalysis } from "@xueyu/shared";
 import type { AiTaskType } from "@xueyu/shared";
 
+/** 随 AI 任务一起发送的图片（题目裁剪图；视觉模型可直接读图，图形/公式等材料不丢） */
+export interface AiTaskImage {
+  mimeType: string;
+  /** 图片字节的 base64（不带 data: 前缀） */
+  base64: string;
+}
+
 /** AI 适配器输入：单次任务的最小上下文（不携带用户身份信息，符合数据最小化） */
 export interface AiTaskInput {
   taskType: AiTaskType;
@@ -12,6 +19,8 @@ export interface AiTaskInput {
   jsonSchemaHint: string;
   /** 任务类型对应的 Provider 选择（answer / doc_edit） */
   task?: "answer" | "doc_edit";
+  /** 可选：题目图片（扫描图按题目框裁剪后的图）；纯文本模型会忽略或报错，由 Service 层兜底 */
+  images?: AiTaskImage[];
 }
 
 export interface AiAdapterResult {

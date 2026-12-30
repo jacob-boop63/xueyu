@@ -22,6 +22,7 @@ import {
   saveCachedCollection,
   saveCachedCollections,
 } from "../state/collectionsCache.js";
+import { QuestionCropImage } from "../components/QuestionCropImage.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesCollections">;
@@ -309,9 +310,25 @@ export function CollectionsScreen({ navigation }: Props) {
               ) : null}
               {g.items.map((q) => (
                 <Pressable key={q.id} style={styles.qCard} onPress={() => navigation.navigate("MistakesQuestionDetail", { questionId: q.id })}>
-                  <AppText variant="body" numberOfLines={3}>
-                    {`${q.questionNumber ? `${q.questionNumber} ` : ""}${q.stem || "（无题干）"}`}
-                  </AppText>
+                  {q.sourceImageId && q.cropBox ? (
+                    <View style={styles.qThumbRow}>
+                      <QuestionCropImage
+                        sourceImageId={q.sourceImageId}
+                        cropBox={q.cropBox}
+                        thumbSize={64}
+                        borderRadius={radius.sm}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <AppText variant="body" numberOfLines={3}>
+                          {`${q.questionNumber ? `${q.questionNumber} ` : ""}${q.stem || "（图片题目）"}`}
+                        </AppText>
+                      </View>
+                    </View>
+                  ) : (
+                    <AppText variant="body" numberOfLines={3}>
+                      {`${q.questionNumber ? `${q.questionNumber} ` : ""}${q.stem || "（无题干）"}`}
+                    </AppText>
+                  )}
                   {q.options.length > 0 ? (
                     <AppText variant="caption" numberOfLines={2} style={{ marginTop: spacing.xs }}>
                       {q.options.map((o) => (typeof o === "string" ? o : `${o.label}. ${o.text}`)).join("  ")}
@@ -358,6 +375,7 @@ const styles = StyleSheet.create({
   loading: { paddingVertical: 60, alignItems: "center" },
   empty: { paddingVertical: 60, alignItems: "center", paddingHorizontal: spacing.xl },
   qCard: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
+  qThumbRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   metaRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, marginTop: spacing.sm },
   metaChip: { backgroundColor: colors.bg, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 2, color: colors.textSecondary },
   qActions: { flexDirection: "row", justifyContent: "flex-end", gap: spacing.lg, marginTop: spacing.sm },

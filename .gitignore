@@ -37,3 +37,7 @@ apps/mobile/ios/
 
 # LITE_MODE 本地文件存储目录
 var/
+
+# 本机 Windows 一键启动/停止脚本（个人环境用，不随仓库提交）
+/启动学屿服务.bat
+/停止学屿服务.bat

@@ -39,15 +39,26 @@ export function buildAnswerUserPrompt(input: {
   questionType?: string | null;
   errorReason?: string | null;
   rawOcrText?: string | null;
+  /** 是否随请求附带了题目图片（扫描增强图按题目框裁剪的题面） */
+  hasImage?: boolean;
 }): string {
   const lines: string[] = [];
   lines.push("请为下面这道错题生成参考答案与解析：");
   lines.push(`【题号】${input.questionNumber || "未编号"}`);
-  lines.push(`【题干】${input.stem || "（无）"}`);
+  if (input.stem) {
+    lines.push(`【题干】${input.stem}`);
+  } else if (input.hasImage) {
+    lines.push("【题干】见附图（未提供文字题干，请直接阅读图片中的题目）");
+  } else {
+    lines.push("【题干】（无）");
+  }
   if (input.options.length > 0) lines.push(`【选项】${input.options.join("；")}`);
   if (input.subject) lines.push(`【科目】${input.subject}`);
   if (input.questionType) lines.push(`【题型】${input.questionType}`);
   if (input.errorReason) lines.push(`【学生错因记录】${input.errorReason}`);
+  if (input.hasImage) {
+    lines.push("【题目图片】见附图（扫描后的原题裁剪图，可能包含图形、图表、公式等材料；若文字题干与图片不一致，以图片为准）");
+  }
   return lines.join("\n");
 }
 

@@ -70,9 +70,24 @@ export class OpenAiCompatibleAiAdapter implements AiAdapter {
 
   async complete(input: AiTaskInput): Promise<AiAdapterResult> {
     const started = Date.now();
+    // 带图片时用多模态 content 数组（OpenAI 兼容 image_url data URL）；无图仍是纯文本字符串
+    const userContent:
+      | string
+      | OpenAI.Chat.Completions.ChatCompletionContentPart[] =
+      input.images && input.images.length > 0
+        ? [
+            { type: "text", text: input.user },
+            ...input.images.map(
+              (img): OpenAI.Chat.Completions.ChatCompletionContentPart => ({
+                type: "image_url",
+                image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+              }),
+            ),
+          ]
+        : input.user;
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       { role: "system", content: `${input.system}\n\n输出 JSON 结构：\n${input.jsonSchemaHint}` },
-      { role: "user", content: input.user },
+      { role: "user", content: userContent },
     ];
     const base = {
       model: this.opts.model,

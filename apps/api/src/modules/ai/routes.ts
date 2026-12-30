@@ -1,10 +1,16 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import sharp from "sharp";
+import type { NormalizedBox } from "@xueyu/shared";
 import { AppError } from "../../lib/errors.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { createPrismaQuestionStore } from "../collections/store.prisma.js";
 import { createMemoryQuestionStore, QuestionService, type QuestionStore } from "../collections/service.js";
-import type { AiAdapter } from "../../adapters/ai/types.js";
+import { FilesService, createMemoryFileStore } from "../files/service.js";
+import { createPrismaFileStore } from "../files/store.prisma.js";
+import type { StorageAdapter } from "../../adapters/storage/types.js";
+import { S3StorageAdapter } from "../../adapters/storage/s3.js";
+import type { AiAdapter, AiTaskImage } from "../../adapters/ai/types.js";
 import { buildAiAdapters } from "../../adapters/ai/openai-compatible.js";
 import { AnswerAiService, MockAiAdapter } from "./service.js";
 
@@ -34,6 +40,27 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
   const qstore: QuestionStore =
     app.questionStore ?? (app.questionStoreMode === "memory" ? createMemoryQuestionStore() : createPrismaQuestionStore(getPrismaClient()));
   const questions = new QuestionService(qstore);
+
+  // 文件读取（用于把题目裁剪图作为视觉输入带给 AI；与 OCR 模块相同的存储组合）
+  const storage: StorageAdapter =
+    app.storageAdapter ??
+    new S3StorageAdapter({
+      endpoint: app.config.s3.endpoint,
+      region: app.config.s3.region,
+      accessKey: app.config.s3.accessKey,
+      secretKey: app.config.s3.secretKey,
+      bucket: app.config.s3.bucket,
+      forcePathStyle: app.config.s3.forcePathStyle,
+    });
+  const fileStore =
+    app.fileStore ??
+    (app.fileStoreMode === "memory" ? createMemoryFileStore() : createPrismaFileStore(getPrismaClient()));
+  const files = new FilesService({
+    storage,
+    store: fileStore,
+    bucket: app.config.s3.bucket,
+    maxBytes: app.config.uploadMaxBytes,
+  });
 
   // 多组 AI Provider：可注入（测试）或按配置构造；按任务（answer / doc_edit）解析
   const adapters: AiAdapter[] =
@@ -99,7 +126,9 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       };
     }
 
-    const generated = await answerAi.generateAnswerAnalysis(q, { regenerate: body.regenerate });
+    // 有题目裁剪图时随请求发给视觉模型（图形/公式材料不丢；失败自动退回纯文本）
+    const questionImage = await loadQuestionImage(files, request.user.sub, q);
+    const generated = await answerAi.generateAnswerAnalysis(q, { regenerate: body.regenerate, image: questionImage });
     // 记录本次生成对应的题干哈希（采纳时写入，用于缓存失效判断）
     qstore.setAiInputHash?.(id, inputHash);
 
@@ -180,4 +209,41 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
   });
 
   void AppError;
+}
+
+/**
+ * 读取题目裁剪图并交给视觉模型：扫描增强图（sourceImageId）+ 题目框（cropBox）→ sharp 裁剪 JPEG base64。
+ * 任何失败（无图 / 无框 / 文件读不到 / 裁剪失败）返回 null → 退回纯文本解析，不阻断主流程。
+ */
+async function loadQuestionImage(
+  files: FilesService,
+  userId: string,
+  q: { sourceImageId: string | null; cropBox?: NormalizedBox | null },
+): Promise<AiTaskImage | null> {
+  if (!q.sourceImageId || !q.cropBox) return null;
+  const box = q.cropBox;
+  if (!(box.width > 0) || !(box.height > 0)) return null;
+  try {
+    const obj = await files.readObject(userId, q.sourceImageId);
+    // 先按 EXIF 摆正（扫描图一般无 EXIF；上传原图时可能有）
+    const normalized = await sharp(obj.buffer).rotate().toBuffer({ resolveWithObject: true });
+    const W = normalized.info.width;
+    const H = normalized.info.height;
+    if (!W || !H) return null;
+    // 外扩 1.5% 边距，避免题号/图形边缘被裁掉
+    const padX = Math.round(box.width * W * 0.015);
+    const padY = Math.round(box.height * H * 0.015);
+    const left = Math.max(0, Math.min(W - 1, Math.round(box.x * W) - padX));
+    const top = Math.max(0, Math.min(H - 1, Math.round(box.y * H) - padY));
+    const width = Math.max(8, Math.min(W - left, Math.round(box.width * W) + padX * 2));
+    const height = Math.max(8, Math.min(H - top, Math.round(box.height * H) + padY * 2));
+    const cropped = await sharp(normalized.data)
+      .extract({ left, top, width, height })
+      .resize({ width: 1400, withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    return { mimeType: "image/jpeg", base64: cropped.toString("base64") };
+  } catch {
+    return null;
+  }
 }

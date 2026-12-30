@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AiAdapter, AiAdapterResult, AiTaskInput } from "../../adapters/ai/types.js";
+import type { AiAdapter, AiAdapterResult, AiTaskImage, AiTaskInput } from "../../adapters/ai/types.js";
 import {
   ANSWER_ANALYSIS_JSON_SHAPE,
   buildAnswerSystemPrompt,
@@ -50,20 +50,30 @@ export interface AnswerAiServiceOptions {
 export class AnswerAiService {
   constructor(private readonly opts: AnswerAiServiceOptions) {}
 
-  /** 缓存键：题干+选项+模型（未要求重新生成且题干未变才命中） */
-  static cacheKey(q: Pick<QuestionRecord, "stem" | "options" | "questionNumber">, model: string): string {
+  /**
+   * 缓存键：题干+选项+模型+题目图片（裁剪框与来源图）。
+   * 纯图片题（stem 为空）必须把 sourceImageId/cropBox 纳入，否则不同图片题会撞 key。
+   */
+  static cacheKey(
+    q: Pick<QuestionRecord, "stem" | "options" | "questionNumber" | "sourceImageId" | "cropBox">,
+    model: string,
+  ): string {
     const opt = q.options.map((o) => (typeof o === "string" ? o : `${o.label}:${o.text}`)).join("|");
-    return `${model}::${q.questionNumber}::${q.stem}::${opt}`;
+    const box = q.cropBox
+      ? [q.cropBox.x, q.cropBox.y, q.cropBox.width, q.cropBox.height].map((n) => n.toFixed(4)).join(",")
+      : "";
+    return `${model}::${q.questionNumber}::${q.stem}::${opt}::${q.sourceImageId ?? ""}::${box}`;
   }
 
   async generateAnswerAnalysis(
     q: QuestionRecord,
-    opts: { regenerate?: boolean } = {},
+    opts: { regenerate?: boolean; image?: AiTaskImage | null } = {},
   ): Promise<GeneratedAnswerAnalysis> {
     const started = Date.now();
     const warnings: string[] = [];
     let adapter = this.opts.resolveAdapter("answer");
     let mock = false;
+    const image = opts.image ?? null;
 
     // 缓存判断：已有解析 + 非重新生成 + 题干未变（service 层在调用前比较 cacheKey）
     // 这里只负责「如果 q 标记了 aiModel 且缓存键一致」由 routes 决定，见 isCacheValid
@@ -78,8 +88,10 @@ export class AnswerAiService {
         subject: q.subject,
         questionType: q.questionType,
         errorReason: q.errorReason,
+        hasImage: Boolean(image),
       }),
       jsonSchemaHint: ANSWER_ANALYSIS_JSON_SHAPE,
+      ...(image ? { images: [image] } : {}),
     };
 
     // 无真实配置 → 直接 Mock（明确标注）

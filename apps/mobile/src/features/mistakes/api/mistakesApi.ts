@@ -52,6 +52,20 @@ export function getFileUrl(fileId: string): Promise<{ url: string; expiresIn: nu
   return apiRequest<{ url: string; expiresIn: number }>(`/api/v1/files/${fileId}/url`);
 }
 
+/**
+ * 带内存缓存的签名 URL 获取（同一 fileId 在有效期内复用，避免列表/详情对同一张扫描图反复请求签名）。
+ * 签名有效期为 300s，缓存 240s（留 60s 余量）。
+ */
+const fileUrlCache = new Map<string, { url: string; exp: number }>();
+export async function getFileUrlCached(fileId: string): Promise<string> {
+  const hit = fileUrlCache.get(fileId);
+  if (hit && hit.exp > Date.now()) return hit.url;
+  const { url, expiresIn } = await getFileUrl(fileId);
+  const ttlSec = Math.max(30, Math.min(240, (expiresIn || 300) - 60));
+  fileUrlCache.set(fileId, { url, exp: Date.now() + ttlSec * 1000 });
+  return url;
+}
+
 /** 删除云端文件 */
 export function deleteFile(fileId: string): Promise<void> {
   return apiRequest<void>(`/api/v1/files/${fileId}`, { method: "DELETE" });

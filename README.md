@@ -261,3 +261,18 @@ npx eas-cli build -p ios --profile production    # iOS 需 Apple 开发者签名
 - **拍摄质量检测（提示重拍）**：`/files/:id/scan` 返回 `quality { ok, blurScore, brightness, reason }`：拉普拉斯方差 < 100 → `blurry`；亮度 < 45 → `too_dark`；亮度 > 246 且几乎无纹理 → `too_bright`；短边 < 480px → `too_small`。单页/多页在扫描后都会弹窗「照片不够清晰，建议重拍」（可去重拍，也可坚持继续并在页面顶部提示结果可能不准）。
 - **去彩色手写**：`scan` 默认 `removeInk: true` —— 把高饱和度彩色像素（红笔批改、蓝笔、荧光笔等）漂白；**黑色/铅笔手写与印刷体无法靠颜色区分**，仍需在确认页人工整理或 AI「去手写」提示词处理（诚实限制）。
 - 测试：shared 50（新增 6 个层级/跨页合并单测）+ api 101（新增识别质量/去红笔/多页接口测试）。
+
+## 12. 扫描增强图直显 + 题目以裁剪图为准 + 图片题 AI 解析（v0.4.0）
+
+> 参考作业帮「整页拍题 → 自动/手动框题 → 结果页对照原题」与扫描全能王「自动裁边 → 增强滤镜 → 软件内预览」的做法：把「扫描增强图 + 题目框」作为核心数据——题目以扫描图裁剪出的图片为准，OCR 文本只做草稿，图形/图表/公式等材料不再因「转文本」而丢失。
+
+- **修复「拍两张图后题目框位置全错」**（三个根因）：
+  1. 旧实现在 `MultiPageReviewScreen` / `CropCorrectionScreen` 把画布高度截断为屏高 42%/56%，而 `<Image resizeMode="contain">` 会等比缩小并留黑边，框却按整个容器宽高算 → 系统性错位。新增 `packages/shared/src/image/fit.ts`：`fitSize(maxW, maxH, aspect)` 让画布宽高比永远等于图片宽高比、图片精确铺满；`boxToRect` / `deltaToNormalized` 统一换算。
+  2. 多页审核页在签名 URL 未加载时用本地原图垫底（本地原图与 scan 图裁切/比例不同 → 坐标系不一致）。现在框选底图只用扫描增强图，未就绪时显示加载占位、不画框。
+  3. 旧拖拽把「累计位移」反复叠加在旧 bbox 上导致框飞出。现在用「按下时的起始框 + 累计位移」计算。
+- **扫描增强图直接显示 + 可编辑题目框**：新增组件 `apps/mobile/src/features/mistakes/components/ScanFrameCanvas.tsx`（多页审核页、框选校正页共用）：底图 = 锐化 + 去手写 + 裁切后的扫描图；框可拖动、选中后拖右下角圆点缩放；点图片或「查看扫描大图」全屏预览增强图；多页审核页新增「新增题目框 / 删除该题」；题目卡片改为显示「裁剪图」（`QuestionCropImage`）而非 OCR 文本。
+- **题目以裁剪图呈现与保存**：保存记录 `sourceImageId`（扫描图 fileId）+ `cropBox`；新增 `components/QuestionCropImage.tsx`（`cropViewLayout` 精确裁剪显示 + `getFileUrlCached` 240s 签名缓存）：
+  - 确认页顶部显示当前题裁剪图；**题干允许留空**（有图即可保存）；切换题号时用该题自己的 OCR 草稿重置表单（修复多题切题时的串稿）。
+  - 详情页顶部显示题目图片；错题集列表卡片显示题目方形缩略图。
+- **AI 答案解析支持图片题（vision）**：`AiTaskInput.images` + OpenAI 兼容适配器多模态 content；`POST /questions/:id/ai/answer-analysis` 用 sharp 按 `cropBox` 裁剪扫描图（外扩 1.5% 边距、JPEG、≤1400px）随请求发送；无文字题干的纯图片题也能解析；缓存键纳入 `sourceImageId` + `cropBox`（纯图片题不撞 key）。实测真实 DeepSeek：10KB 裁剪图 1.6s 返回结构化解析（能读出题干/选项/公式）。
+- 测试：shared 59（新增 `fit` 9 个）+ api 105（新增图片题 AI 解析 4 个）+ 三仓 `tsc --noEmit` 0 错 + `expo export --platform android` 通过。

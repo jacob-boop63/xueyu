@@ -13,6 +13,7 @@ import {
   generateAnswerAnalysisApi,
   type GeneratedAnswerAnalysis,
 } from "../api/aiApi.js";
+import { QuestionCropImage } from "../components/QuestionCropImage.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesQuestionDetail">;
@@ -146,10 +147,30 @@ export function QuestionDetailScreen({ route, navigation }: Props) {
   return (
     <SafeAreaView style={styles.flex} edges={["bottom"]}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        {/* 题目图片：扫描增强图按题目框裁剪（含图形/公式等材料的原题面，以图为准） */}
+        {question.sourceImageId && question.cropBox ? (
+          <View style={styles.card}>
+            <AppText variant="caption" style={{ marginBottom: spacing.xs }}>题目图片（扫描增强图按题目框裁剪）</AppText>
+            <QuestionCropImage
+              sourceImageId={question.sourceImageId}
+              cropBox={question.cropBox}
+              maxHeight={260}
+              placeholderHeight={140}
+              borderRadius={radius.md}
+            />
+          </View>
+        ) : null}
+
         {/* 题目信息 */}
         <View style={styles.card}>
           <AppText variant="caption">{`${question.subject ?? "未分类"} · ${question.questionNumber || "未编号"}`}</AppText>
-          <AppText variant="body" style={{ marginTop: spacing.xs }}>{question.stem || "（无题干）"}</AppText>
+          {question.stem ? (
+            <AppText variant="body" style={{ marginTop: spacing.xs }}>{question.stem}</AppText>
+          ) : question.sourceImageId && question.cropBox ? (
+            <AppText variant="caption" style={{ marginTop: spacing.xs }}>（无 OCR 文字题干，以上方题目图片为准）</AppText>
+          ) : (
+            <AppText variant="body" style={{ marginTop: spacing.xs }}>（无题干）</AppText>
+          )}
           {question.options.length > 0 ? (
             <View style={{ marginTop: spacing.sm }}>
               {question.options.map((o, i) => (

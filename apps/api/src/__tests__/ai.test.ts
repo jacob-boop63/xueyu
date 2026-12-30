@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import sharp from "sharp";
 import { AnswerAiService, MockAiAdapter, parseAnswerAnalysis } from "../modules/ai/service.js";
 import type { AiAdapter, AiTaskInput, AiAdapterResult } from "../adapters/ai/types.js";
 import type { QuestionRecord } from "../modules/collections/service.js";
@@ -142,6 +143,107 @@ describe("AnswerAiService — 重试 / 降级 / Mock / 缓存键", () => {
     const c = AnswerAiService.cacheKey(makeQuestion(), "qwen-plus");
     expect(a).not.toBe(b);
     expect(a).not.toBe(c);
+  });
+
+  it("缓存键：来源图/裁剪框不同 → key 不同（纯图片题 stem 为空也不撞 key）", () => {
+    const box = { x: 0, y: 0, width: 0.5, height: 0.2 };
+    const base = makeQuestion({ stem: "", options: [], sourceImageId: "img1", cropBox: box });
+    const k = AnswerAiService.cacheKey(base, "deepseek-chat");
+    expect(k).not.toBe(
+      AnswerAiService.cacheKey(makeQuestion({ stem: "", options: [], sourceImageId: "img1", cropBox: { ...box, y: 0.5 } }), "deepseek-chat"),
+    );
+    expect(k).not.toBe(
+      AnswerAiService.cacheKey(makeQuestion({ stem: "", options: [], sourceImageId: "img2", cropBox: box }), "deepseek-chat"),
+    );
+  });
+});
+
+describe("图片题 AI 解析（vision 输入）", () => {
+  it("带图片时把 images 与图片说明传给适配器", async () => {
+    let got: AiTaskInput | null = null;
+    const capture: AiAdapter = {
+      name: "deepseek-main",
+      model: "deepseek-chat",
+      async complete(input: AiTaskInput): Promise<AiAdapterResult> {
+        got = input;
+        return { text: validJson, provider: "deepseek-main", model: "deepseek-chat", mock: false, durationMs: 5 };
+      },
+    };
+    const svc = new AnswerAiService({ resolveAdapter: () => capture, mockAdapter: new MockAiAdapter() });
+    const res = await svc.generateAnswerAnalysis(makeQuestion({ stem: "" }), {
+      image: { mimeType: "image/jpeg", base64: "AAAA" },
+    });
+    expect(res.mode).toBe("real");
+    expect(got!.images).toEqual([{ mimeType: "image/jpeg", base64: "AAAA" }]);
+    expect(got!.user).toContain("【题目图片】");
+    expect(got!.user).toContain("见附图");
+  });
+
+  it("不带图片时不带 images（保持纯文本请求）", async () => {
+    let got: AiTaskInput | null = null;
+    const capture: AiAdapter = {
+      name: "deepseek-main",
+      model: "deepseek-chat",
+      async complete(input: AiTaskInput): Promise<AiAdapterResult> {
+        got = input;
+        return { text: validJson, provider: "deepseek-main", model: "deepseek-chat", mock: false, durationMs: 5 };
+      },
+    };
+    const svc = new AnswerAiService({ resolveAdapter: () => capture, mockAdapter: new MockAiAdapter() });
+    await svc.generateAnswerAnalysis(makeQuestion());
+    expect(got!.images).toBeUndefined();
+    expect(got!.user).not.toContain("【题目图片】");
+  });
+
+  it("路由：题目带 sourceImageId + cropBox → 解析请求携带裁剪后的 JPEG 图片", async () => {
+    const captured: AiTaskInput[] = [];
+    const adapter: AiAdapter = {
+      name: "deepseek-main",
+      model: "deepseek-chat",
+      async complete(input: AiTaskInput): Promise<AiAdapterResult> {
+        captured.push(input);
+        return { text: validJson, provider: "deepseek-main", model: "deepseek-chat", mock: false, durationMs: 5 };
+      },
+    };
+    const app = await buildTestApp({ aiAdapters: [adapter] });
+    try {
+      const { token } = await registerUser(app, `ai-img-${Math.random().toString(36).slice(2, 8)}@example.com`);
+      const auth = { authorization: `Bearer ${token}` };
+      const col = (await app.inject({ method: "POST", url: "/api/v1/collections", headers: auth, payload: { title: "图片题集" } })).json().data;
+      const png = await sharp({ create: { width: 240, height: 240, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+        .png()
+        .toBuffer();
+      const imgId = await seedImage(app, token, png);
+      const q = (
+        await app.inject({
+          method: "POST",
+          url: `/api/v1/collections/${col.id}/questions`,
+          headers: auth,
+          payload: {
+            questionNumber: "1",
+            stem: "",
+            options: [],
+            knowledgePoints: [],
+            tags: [],
+            sourceImageId: imgId,
+            cropBox: { x: 0.1, y: 0.1, width: 0.5, height: 0.3 },
+          },
+        })
+      ).json().data.question;
+      expect(q.sourceImageId).toBe(imgId);
+
+      const gen = await app.inject({ method: "POST", url: `/api/v1/questions/${q.id}/ai/answer-analysis`, headers: auth, payload: {} });
+      expect(gen.statusCode).toBe(200);
+      expect(gen.json().data.mode).toBe("real");
+      expect(captured).toHaveLength(1);
+      expect(captured[0]!.images).toHaveLength(1);
+      expect(captured[0]!.images![0]!.mimeType).toBe("image/jpeg");
+      expect(captured[0]!.images![0]!.base64.length).toBeGreaterThan(200);
+      expect(captured[0]!.user).toContain("【题目图片】");
+      expect(captured[0]!.user).toContain("见附图");
+    } finally {
+      await app.close();
+    }
   });
 });
 

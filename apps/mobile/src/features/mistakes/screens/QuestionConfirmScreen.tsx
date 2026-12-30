@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -22,6 +22,7 @@ import {
   saveQuestionApi,
   type SaveQuestionPayload,
 } from "../api/collectionsApi.js";
+import { QuestionCropImage } from "../components/QuestionCropImage.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesConfirm">;
@@ -56,7 +57,7 @@ function draftFromOcr(rawText: string, questionNumber: string): { stem: string; 
 }
 
 export function QuestionConfirmScreen({ route, navigation }: Props) {
-  const { fileId, localUri, questions, rawText, rawBlocks, mode, provider, questionMedia } = route.params;
+  const { fileId, questions, rawText, rawBlocks, mode, provider, questionMedia } = route.params;
 
   const [idx, setIdx] = useState(0);
   /** 已成功保存的题目下标（多题批量保存时避免重复保存） */
@@ -68,17 +69,11 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
    */
   const activeMedia = questionMedia?.[questions[idx]?.id ?? ""];
   const activeFileId = activeMedia?.fileId ?? fileId;
-  const activeImageUri = activeMedia?.localUri ?? localUri;
 
   // ---- 表单状态（进入可编辑确认页，用户确认后才保存） ----
-  // 每道题优先用自己裁剪框内的 OCR 文本块；没有 block 信息时退回整页原文（多题时会重复，用户需编辑）
-  const scopedTextFor = (question: { blockIds: string[]; questionNumber: string }) => {
-    const scoped = blocksTextFor(question, rawBlocks);
-    if (scoped) return scoped;
-    if (rawText) return rawText;
-    return "";
-  };
-  const draft = useMemo(() => draftFromOcr(scopedTextFor(q0), q0.questionNumber), [rawText, rawBlocks, q0.questionNumber]);
+  // 题目以「扫描图裁剪出的图片」为准；OCR 文本只按当前题自己包含的文本块生成草稿（不再退回整页原文，避免串题）
+  const scopedTextFor = (question: { blockIds: string[]; questionNumber: string }) => blocksTextFor(question, rawBlocks);
+  const draft = useMemo(() => draftFromOcr(scopedTextFor(q0), q0.questionNumber), [rawBlocks, q0.questionNumber]);
   const [questionNumber, setQuestionNumber] = useState(q0.questionNumber);
   const [stem, setStem] = useState(draft.stem);
   const [optionsText, setOptionsText] = useState(draft.options.join("\n"));
@@ -88,6 +83,17 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
   const [errorReason, setErrorReason] = useState("");
   const [tagsText, setTagsText] = useState("");
   const [mastery, setMastery] = useState<MasteryStatus>("NEW");
+
+  // 切到另一道题（点题号 tab，或保存后自动跳到下一题）时，用该题自己的 OCR 草稿重置表单
+  useEffect(() => {
+    const q = questions[idx];
+    if (!q) return;
+    const d = draftFromOcr(scopedTextFor(q), q.questionNumber);
+    setQuestionNumber(q.questionNumber);
+    setStem(d.stem);
+    setOptionsText(d.options.join("\n"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idx]);
 
   // 目标错题集：默认「我的错题集」，可在下拉选择已有集合
   const [collections, setCollections] = useState<Array<{ id: string; title: string }>>([]);
@@ -147,7 +153,8 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
     async (force = false) => {
       setError(null);
       setSavedToast(null);
-      if (!stem.trim()) {
+      const hasPicture = Boolean(activeFileId && (questions[idx]?.bbox ?? q0.bbox));
+      if (!stem.trim() && !hasPicture) {
         setError("题干不能为空（可先在上方编辑）");
         return;
       }
@@ -177,7 +184,7 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
         setSaving(false);
       }
     },
-    [ensureCollection, buildPayload, navigation, savedIdx, idx, questions],
+    [ensureCollection, buildPayload, navigation, savedIdx, idx, questions, activeFileId, q0.bbox],
   );
 
   /** 把当前题合并到已有重复题（保留已有题，补齐字段），跳过本次保存 */
@@ -225,7 +232,14 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
           </View>
         ) : null}
 
-        <Image source={{ uri: activeImageUri }} style={styles.image} resizeMode="contain" />
+        <QuestionCropImage
+          sourceImageId={activeFileId}
+          cropBox={questions[idx]?.bbox ?? q0.bbox}
+          maxHeight={240}
+          placeholderHeight={150}
+          borderRadius={radius.md}
+          style={{ marginBottom: spacing.sm }}
+        />
 
         <View style={styles.row}>
           {questions.map((item, i) => (
@@ -241,7 +255,7 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
           ))}
         </View>
         <AppText variant="caption" style={{ marginBottom: spacing.xs }}>
-          检测到 {questions.length} 道题；当前第 {idx + 1} 道（裁剪框可回到框选校正页调整）
+          {`上方图片是扫描增强图按题目框裁剪出的第 ${idx + 1}/${questions.length} 题（含图形/公式等材料，以图片为准）；下方文字只是 OCR 草稿，可留空或修改。`}
         </AppText>
 
         {/* 目标错题集 */}
@@ -302,8 +316,8 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
           <AppText variant="caption">题号</AppText>
           <TextInput style={styles.input} value={questionNumber} onChangeText={setQuestionNumber} placeholder="如 1、(2)、①、第3题" />
 
-          <AppText variant="caption">题干</AppText>
-          <TextInput style={[styles.input, styles.multiline]} multiline value={stem} onChangeText={setStem} placeholder="题干内容" />
+          <AppText variant="caption">题干（OCR 草稿，可留空）</AppText>
+          <TextInput style={[styles.input, styles.multiline]} multiline value={stem} onChangeText={setStem} placeholder="可不填，题目以图片为准" />
 
           <AppText variant="caption">选项（每行一个）</AppText>
           <TextInput style={[styles.input, styles.multiline]} multiline value={optionsText} onChangeText={setOptionsText} placeholder={"A. xxx\nB. xxx"} />
