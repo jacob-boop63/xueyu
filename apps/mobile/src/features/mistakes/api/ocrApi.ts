@@ -15,3 +15,30 @@ export function recognizeApi(input: {
     timeoutMs: 45_000,
   });
 }
+
+export interface ScanResult {
+  fileId: string;
+  width: number;
+  height: number;
+  /** 是否检测到纸页并做了裁切 */
+  cropped: boolean;
+  durationMs: number;
+}
+
+/**
+ * 文档扫描预处理（后端）：EXIF 摆正 → 纸页边缘检测透视裁切 → 灰度/对比度/锐化增强，
+ * 返回处理后的新图片 fileId（原图保留）。之后对该 fileId 调 recognizeApi 做 OCR。
+ */
+export function scanFileApi(input: {
+  fileId: string;
+  rotate?: 0 | 90 | 180 | 270;
+  autoCrop?: boolean;
+  enhance?: boolean;
+}): Promise<ScanResult> {
+  const { fileId, ...body } = input;
+  return apiRequest<ScanResult>(`/api/v1/files/${fileId}/scan`, {
+    method: "POST",
+    body,
+    timeoutMs: 45_000,
+  });
+}

@@ -11,7 +11,6 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import * as ImageManipulator from "expo-image-manipulator";
 import {
   createBox,
   mergeRegions,
@@ -24,9 +23,8 @@ import {
 import { AppText, ErrorBanner, PrimaryButton } from "../../../shared/components/Theme.js";
 import { colors, radius, spacing } from "../../../shared/theme.js";
 import { ApiError } from "../../../shared/api/client.js";
-import { recognizeApi } from "../api/ocrApi.js";
+import { recognizeApi, scanFileApi } from "../api/ocrApi.js";
 import { getFileUrl } from "../api/mistakesApi.js";
-import { compressImage, uploadCompressedImage } from "../state/uploadFlow.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesCropCorrection">;
@@ -43,9 +41,12 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
    * 当前生效的图片：一般等于路由传入的 fileId/localUri；
    * 点了「旋转 90° 重新识别」后，会换成旋转并重新上传后的新图片，保证图片、OCR 坐标、裁剪框同一坐标系。
    */
-  const [activeFileId, setActiveFileId] = useState(initFileId);
-  const [activeLocalUri, setActiveLocalUri] = useState(initLocalUri);
+  const [activeFileId, setActiveFileId] = useState<string | null>(null);
+  /** 本地原图仅作兜底显示（服务端扫描图拿到签名 URL 后显示远程图） */
+  const activeLocalUri = initLocalUri;
   const [rotating, setRotating] = useState(false);
+  /** 扫描预处理状态提示（是否裁切/增强成功） */
+  const [scanNote, setScanNote] = useState<string | null>(null);
 
   const [remoteUri, setRemoteUri] = useState<string | null>(null);
   const [srcNote, setSrcNote] = useState<string | null>(null);
@@ -66,21 +67,21 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
   }, [aspect, canvasW]);
 
   /** 拉远程签名图（失败时用本地压缩图显示；OCR 走服务器不受影响） */
-  const loadRemoteUri = useCallback(async () => {
+  const loadRemoteUri = useCallback(async (fileId: string) => {
     try {
-      const { url } = await getFileUrl(activeFileId);
+      const { url } = await getFileUrl(fileId);
       setRemoteUri(url);
     } catch {
       setSrcNote("无法获取原图地址，暂用本地图片显示（裁剪坐标以服务器图片为准）");
     }
-  }, [activeFileId]);
+  }, []);
 
   /** 调 OCR 识别 */
-  const loadOcr = useCallback(async () => {
+  const loadOcr = useCallback(async (fileId: string) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await recognizeApi({ fileId: activeFileId });
+      const res = await recognizeApi({ fileId });
       setOcr(res);
       setRegions(
         res.detectedQuestions.map((d) => ({
@@ -98,46 +99,64 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [activeFileId]);
+  }, []);
 
+  /**
+   * 第一步：服务端「文档扫描」预处理 —— 纸页边缘检测 → 透视裁切 → 灰度/对比度/锐化增强，
+   * 拿到增强图的 fileId 后再对它做 OCR（送给 DeepSeek 的是增强后的扫描件）。
+   * 扫描失败不阻断：退回原图 fileId 继续 OCR，并给出提示。
+   */
   useEffect(() => {
-    void loadRemoteUri();
-    void loadOcr();
-  }, [loadRemoteUri, loadOcr]);
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const scan = await scanFileApi({ fileId: initFileId, autoCrop: true, enhance: true });
+        if (cancelled) return;
+        setScanNote(
+          scan.cropped
+            ? `已自动裁切纸页并增强清晰度（${scan.width}×${scan.height}）`
+            : "已做清晰度增强（未检测到纸页边框，未裁切）",
+        );
+        setActiveFileId(scan.fileId);
+      } catch {
+        if (cancelled) return;
+        setScanNote("自动裁切/增强未成功，已使用原图识别");
+        setActiveFileId(initFileId);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initFileId]);
+
+  // 当前图片变化（首次扫描图 / 旋转后的图）→ 拉显示图 + 重新 OCR
+  useEffect(() => {
+    if (!activeFileId) return;
+    void loadRemoteUri(activeFileId);
+    void loadOcr(activeFileId);
+  }, [activeFileId, loadRemoteUri, loadOcr]);
 
   /**
    * 手动旋转 90° 并重新识别：
-   * 把当前图顺时针旋转 90° → 重新压缩上传为新图片 → 自动对新图重新 OCR。
-   * 用于 EXIF 自动摆正兜不住的场景（如拍照时手机横着拿、相册里本来就是横图）。
+   * 让后端把当前图顺时针转 90°（保留已有增强效果，不再重复锐化）另存为新图；切到新图后自动重新 OCR。
+   * 用于自动摆正兜不住的场景（如相册里本来就是横图）。
    */
   const rotateAndRecognize = useCallback(async () => {
-    if (rotating || loading) return;
+    if (rotating || loading || !activeFileId) return;
     setRotating(true);
     setError(null);
     try {
-      const rotated = await ImageManipulator.manipulateAsync(activeLocalUri, [{ rotate: 90 }], {
-        compress: 0.7,
-        format: ImageManipulator.SaveFormat.JPEG,
-      });
-      const compressed = await compressImage(rotated.uri, rotated.width, rotated.height);
-      const newFileId = await uploadCompressedImage({
-        localUri: compressed.uri,
-        mimeType: compressed.mimeType,
-        size: compressed.size,
-        width: compressed.width,
-        height: compressed.height,
-      });
-      // 清掉旧远程图（新图先用本地旋转后的图显示），切换 activeFileId 会触发重新拉图 + 重新 OCR
+      const scan = await scanFileApi({ fileId: activeFileId, rotate: 90, autoCrop: false, enhance: false });
       setRemoteUri(null);
       setSrcNote(null);
-      setActiveLocalUri(compressed.uri);
-      setActiveFileId(newFileId);
+      setActiveFileId(scan.fileId);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "旋转失败，请重试");
     } finally {
       setRotating(false);
     }
-  }, [activeLocalUri, rotating, loading]);
+  }, [activeFileId, rotating, loading]);
 
   // ---- 拖拽/缩放：每个框一个 PanResponder（用 ref 取最新回调，避免闭包过期） ----
   const dragRef = useRef<{ regionId: string; mode: DragMode } | null>(null);
@@ -205,16 +224,17 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     }));
     const rawBlocks: Record<string, string> = {};
     for (const b of ocr?.blocks ?? []) rawBlocks[b.id] = b.text;
+    if (!activeFileId) return;
     navigation.navigate("MistakesConfirm", {
       fileId: activeFileId,
-      localUri: activeLocalUri,
+      localUri: remoteUri ?? activeLocalUri,
       questions,
       rawText: ocr?.rawText ?? "",
       rawBlocks,
       mode: ocr?.mode ?? "mock",
       provider: ocr?.provider ?? "mock",
     });
-  }, [regions, navigation, activeFileId, activeLocalUri, ocr]);
+  }, [regions, navigation, activeFileId, activeLocalUri, remoteUri, ocr]);
 
   const selected = regions.find((r) => r.id === selectedId) ?? null;
 
@@ -222,7 +242,12 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     <SafeAreaView style={styles.flex} edges={["bottom"]}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         {ocr ? <ModeBanner mode={ocr.mode} provider={ocr.provider} warnings={ocr.warnings} /> : null}
-        {error ? <ErrorBanner message={error} onRetry={() => void loadOcr()} /> : null}
+        {scanNote ? (
+          <AppText variant="caption" color={colors.textSecondary} style={{ marginBottom: spacing.sm }}>
+            {scanNote}
+          </AppText>
+        ) : null}
+        {error ? <ErrorBanner message={error} onRetry={() => activeFileId && void loadOcr(activeFileId)} /> : null}
         {srcNote ? <ErrorBanner message={srcNote} /> : null}
 
         {/* 图片 + 裁剪框叠加层（纯 View，无 SVG 依赖） */}
@@ -275,7 +300,7 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
           {loading ? (
             <View style={styles.loadingMask}>
               <ActivityIndicator color={colors.primary} size="large" />
-              <AppText variant="caption" style={{ marginTop: spacing.sm }}>正在识别...（约数秒）</AppText>
+              <AppText variant="caption" style={{ marginTop: spacing.sm }}>正在扫描纸页并识别...（约数秒）</AppText>
             </View>
           ) : null}
         </View>
@@ -339,7 +364,12 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
               setSelectedId(newRegion.id);
             }}
           />
-          <PrimaryButton title="重新识别" variant="ghost" style={styles.halfBtn} onPress={() => void loadOcr()} />
+          <PrimaryButton
+            title="重新识别"
+            variant="ghost"
+            style={styles.halfBtn}
+            onPress={() => activeFileId && void loadOcr(activeFileId)}
+          />
         </View>
 
         <PrimaryButton

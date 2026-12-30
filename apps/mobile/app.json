@@ -2,11 +2,12 @@
   "expo": {
     "name": "学屿",
     "slug": "xueyu",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "xueyu",
     "platforms": ["ios", "android"],
+    "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.xueyu.app",
       "supportsTablet": true,
@@ -19,9 +20,11 @@
     "android": {
       "package": "com.xueyu.app",
       "adaptiveIcon": {
-        "backgroundColor": "#F7F8FA"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#D6F3EE"
       },
-      "permissions": ["CAMERA", "READ_MEDIA_IMAGES"]
+      "permissions": ["CAMERA", "READ_MEDIA_IMAGES"],
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
     },
     "plugins": [
       "./plugins/withCleartextTraffic",

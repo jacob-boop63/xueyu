@@ -10,6 +10,10 @@
 #   4) 下载产物：Artifacts → xueyu-android-apk
 name: build-android
 
+# 发布 GitHub Release（App 内「检查更新」读取 releases/latest 的 APK）
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -110,3 +114,18 @@ jobs:
         with:
           name: xueyu-android-apk
           path: apps/mobile/artifacts/xueyu-android.apk
+
+      # 联网更新通道：把本次安装包发布到 GitHub Release（tag = android-v<app.json version>）
+      # App 首页「检查更新」匿名读取 /releases/latest 比对版本并提示下载（仓库需为 Public）
+      - name: Publish GitHub Release (in-app update channel)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version" 2>/dev/null || echo "0.0.0")
+          TAG="android-v${VERSION}"
+          echo "Publishing release ${TAG} (run #${{ github.run_number }})"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" artifacts/xueyu-android.apk \
+            --title "学屿 Android v${VERSION}" \
+            --notes "自动构建 #${{ github.run_number }} · commit ${{ github.sha }}。下载 xueyu-android.apk 直接覆盖安装即可（数据保留）。" \
+            --latest

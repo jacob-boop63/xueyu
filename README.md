@@ -239,3 +239,16 @@ npx eas-cli build -p ios --profile production    # iOS 需 Apple 开发者签名
 - [x] 阶段 6：AI 文档调节（作用域：整份/某题/某段落；DeepSeek 返回 JSON edits + 本地规则兜底；diff 预览 → 确认应用；撤销/重做；版本记录来自 AiEditLog）
 - [x] 阶段 7：Word 导出（docx 四模板 FULL/STEM_ONLY/Q_AND_ANALYSIS/BY_KNOWLEDGE、选项含原图/错因/标签、导出任务 ExportJob、S3 私有桶 + 5 分钟签名下载、移动端预览/导出/分享/记录）
 - [x] 阶段 8：安全基线测试、离线同步队列、验收清单（`docs/acceptance.md`）、Android 构建流水线（GitHub Actions + EAS）、部署文档
+
+## 10. 扫描增强、图标与 App 内更新通道（v0.2.0）
+
+- **文档扫描预处理**（`POST /api/v1/files/:id/scan`，`apps/api/src/modules/files/scan.ts`）
+  - 流程：EXIF 自动摆正 →（可选手动旋转 90°）→ 纸页边缘检测（Otsu 阈值 + 最大亮连通域 + 极值角点）→ 透视矫正裁切 → 灰度 + 对比度归一化 + 锐化 → 另存为新图片 fileId。
+  - 移动端「框选校正」页会自动先调用 scan 再对增强图调 OCR（DeepSeek）；检测不到纸页时安全降级为「不裁切、仅增强」。依赖 `sharp`（npm 预编译二进制，Docker alpine 需 linuxmusl 包，lock 已包含全部平台）。
+  - 新增测试：`apps/api/src/__tests__/scan.test.ts`（合成照片：斜放纸页自动裁切、纯白降级、旋转 90°、路由鉴权/越权）。
+- **软件图标**：`apps/mobile/assets/icon.png`（1024 主图标）+ `adaptive-icon.png`（Android 自适应前景，青色底 `#D6F3EE` 居中徽章）。替换图标后需重新构建 APK 才生效。
+- **App 内联网更新通道**：`apps/mobile/src/shared/update/updateChecker.ts` + 首页「软件更新」卡片。
+  - 构建工作流每次成功出包后，会把 APK 发布到 GitHub Release（tag `android-v<app.json version>`，`--latest`，需工作流 `permissions: contents: write`）。
+  - App 首页静默检查 `/releases/latest`，发现新版本弹出提示 → 用浏览器打开 APK 直链下载，下载后点开即可覆盖安装（数据保留；不做静默安装）。
+  - **前提：仓库需为 Public**（匿名请求 GitHub API 才能读到 release；私有仓库会得到 404，App 会提示「更新通道不可用」）。升级版本 → 改 `apps/mobile/app.json` 的 `version` 并推送，CI 自动出包并更新 latest release。
+- **发版流程**：改 `version` → push 到 main（触发 build-android）→ 等绿色 → 手机上打开 App → 首页「检查更新」→ 发现新版本 → 下载覆盖安装（首次升级到 0.2.0 需手动装一次新包）。

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { confirmUploadSchema, presignSchema } from "@xueyu/shared";
 import { FilesService, createMemoryFileStore, type FileStore } from "./service.js";
 import { createPrismaFileStore } from "./store.prisma.js";
@@ -7,6 +8,7 @@ import { AppError } from "../../lib/errors.js";
 import type { StorageAdapter } from "../../adapters/storage/types.js";
 import { S3StorageAdapter } from "../../adapters/storage/s3.js";
 import { LocalFsStorageAdapter, guessMimeByKey } from "../../adapters/storage/local.js";
+import { scanDocument } from "./scan.js";
 
 /**
  * 文件上传模块（/api/v1/files）。
@@ -73,6 +75,55 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     await service.remove(request.user.sub, id);
     return reply.status(204).send();
+  });
+
+  /**
+   * 扫描预处理：检测纸页边缘 → 透视裁切 → 灰度/对比度/锐化增强 → 另存为新的图片资源。
+   * 移动端「框选校正」页会先调用本接口拿到增强图 fileId，再对增强图做 OCR（DeepSeek）。
+   * 任何检测失败都安全降级：只做摆正/旋转（+可选增强），不裁切；不会让请求失败。
+   */
+  const scanSchema = z.object({
+    rotate: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+    autoCrop: z.boolean().optional(),
+    enhance: z.boolean().optional(),
+  });
+
+  app.post("/:id/scan", auth, async (request) => {
+    const { id } = request.params as { id: string };
+    const body = scanSchema.parse(request.body ?? {});
+    const record = await store.findById(id);
+    // 越权一律 404，不暴露文件是否存在
+    if (!record || record.userId !== request.user.sub) throw AppError.notFound("文件不存在");
+
+    let input: Buffer;
+    try {
+      input = await storage.getObject(record.key);
+    } catch {
+      throw AppError.badRequest("原图不存在或已删除，请重新上传");
+    }
+
+    let scanned;
+    try {
+      scanned = await scanDocument(input, { rotate: body.rotate, autoCrop: body.autoCrop, enhance: body.enhance });
+    } catch {
+      throw AppError.badRequest("图片无法处理（格式不支持或已损坏）");
+    }
+
+    // 处理结果作为新文件入库（新 key、新 fileId；原图保留）
+    const created = await service.directUpload(request.user.sub, scanned.buffer, "image/jpeg");
+    request.log.info(
+      { srcFileId: id, newFileId: created.id, cropped: scanned.cropped, outW: scanned.width, outH: scanned.height, ms: scanned.durationMs },
+      "扫描预处理完成",
+    );
+    return {
+      data: {
+        fileId: created.id,
+        width: created.width ?? scanned.width,
+        height: created.height ?? scanned.height,
+        cropped: scanned.cropped,
+        durationMs: scanned.durationMs,
+      },
+    };
   });
 
   // ---- LITE_MODE：本地磁盘存储的直传/读取端点（预签名 URL 指回本服务，替代 S3）----
