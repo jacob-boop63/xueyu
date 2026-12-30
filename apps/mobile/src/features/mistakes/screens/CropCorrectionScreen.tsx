@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import * as ImageManipulator from "expo-image-manipulator";
 import {
   createBox,
   mergeRegions,
@@ -25,6 +26,7 @@ import { colors, radius, spacing } from "../../../shared/theme.js";
 import { ApiError } from "../../../shared/api/client.js";
 import { recognizeApi } from "../api/ocrApi.js";
 import { getFileUrl } from "../api/mistakesApi.js";
+import { compressImage, uploadCompressedImage } from "../state/uploadFlow.js";
 import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesCropCorrection">;
@@ -36,7 +38,14 @@ type DragMode = "move" | "se";
  * 裁剪框用 RN 原生 View 叠加（归一化坐标 → 画布像素），不依赖 react-native-svg（保持 Expo 纯托管构建）。
  */
 export function CropCorrectionScreen({ route, navigation }: Props) {
-  const { fileId, localUri } = route.params;
+  const { fileId: initFileId, localUri: initLocalUri } = route.params;
+  /**
+   * 当前生效的图片：一般等于路由传入的 fileId/localUri；
+   * 点了「旋转 90° 重新识别」后，会换成旋转并重新上传后的新图片，保证图片、OCR 坐标、裁剪框同一坐标系。
+   */
+  const [activeFileId, setActiveFileId] = useState(initFileId);
+  const [activeLocalUri, setActiveLocalUri] = useState(initLocalUri);
+  const [rotating, setRotating] = useState(false);
 
   const [remoteUri, setRemoteUri] = useState<string | null>(null);
   const [srcNote, setSrcNote] = useState<string | null>(null);
@@ -59,19 +68,19 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
   /** 拉远程签名图（失败时用本地压缩图显示；OCR 走服务器不受影响） */
   const loadRemoteUri = useCallback(async () => {
     try {
-      const { url } = await getFileUrl(fileId);
+      const { url } = await getFileUrl(activeFileId);
       setRemoteUri(url);
     } catch {
       setSrcNote("无法获取原图地址，暂用本地图片显示（裁剪坐标以服务器图片为准）");
     }
-  }, [fileId]);
+  }, [activeFileId]);
 
   /** 调 OCR 识别 */
   const loadOcr = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await recognizeApi({ fileId });
+      const res = await recognizeApi({ fileId: activeFileId });
       setOcr(res);
       setRegions(
         res.detectedQuestions.map((d) => ({
@@ -89,12 +98,46 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [fileId]);
+  }, [activeFileId]);
 
   useEffect(() => {
     void loadRemoteUri();
     void loadOcr();
   }, [loadRemoteUri, loadOcr]);
+
+  /**
+   * 手动旋转 90° 并重新识别：
+   * 把当前图顺时针旋转 90° → 重新压缩上传为新图片 → 自动对新图重新 OCR。
+   * 用于 EXIF 自动摆正兜不住的场景（如拍照时手机横着拿、相册里本来就是横图）。
+   */
+  const rotateAndRecognize = useCallback(async () => {
+    if (rotating || loading) return;
+    setRotating(true);
+    setError(null);
+    try {
+      const rotated = await ImageManipulator.manipulateAsync(activeLocalUri, [{ rotate: 90 }], {
+        compress: 0.7,
+        format: ImageManipulator.SaveFormat.JPEG,
+      });
+      const compressed = await compressImage(rotated.uri, rotated.width, rotated.height);
+      const newFileId = await uploadCompressedImage({
+        localUri: compressed.uri,
+        mimeType: compressed.mimeType,
+        size: compressed.size,
+        width: compressed.width,
+        height: compressed.height,
+      });
+      // 清掉旧远程图（新图先用本地旋转后的图显示），切换 activeFileId 会触发重新拉图 + 重新 OCR
+      setRemoteUri(null);
+      setSrcNote(null);
+      setActiveLocalUri(compressed.uri);
+      setActiveFileId(newFileId);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "旋转失败，请重试");
+    } finally {
+      setRotating(false);
+    }
+  }, [activeLocalUri, rotating, loading]);
 
   // ---- 拖拽/缩放：每个框一个 PanResponder（用 ref 取最新回调，避免闭包过期） ----
   const dragRef = useRef<{ regionId: string; mode: DragMode } | null>(null);
@@ -163,15 +206,15 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
     const rawBlocks: Record<string, string> = {};
     for (const b of ocr?.blocks ?? []) rawBlocks[b.id] = b.text;
     navigation.navigate("MistakesConfirm", {
-      fileId,
-      localUri,
+      fileId: activeFileId,
+      localUri: activeLocalUri,
       questions,
       rawText: ocr?.rawText ?? "",
       rawBlocks,
       mode: ocr?.mode ?? "mock",
       provider: ocr?.provider ?? "mock",
     });
-  }, [regions, navigation, fileId, localUri, ocr]);
+  }, [regions, navigation, activeFileId, activeLocalUri, ocr]);
 
   const selected = regions.find((r) => r.id === selectedId) ?? null;
 
@@ -185,7 +228,7 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
         {/* 图片 + 裁剪框叠加层（纯 View，无 SVG 依赖） */}
         <View style={[styles.canvas, { width: canvasW, height: canvasH }]}>
           <Image
-            source={{ uri: remoteUri ?? localUri }}
+            source={{ uri: remoteUri ?? activeLocalUri }}
             style={StyleSheet.absoluteFill}
             resizeMode="contain"
             onLoad={(e) => {
@@ -299,7 +342,15 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
           <PrimaryButton title="重新识别" variant="ghost" style={styles.halfBtn} onPress={() => void loadOcr()} />
         </View>
 
-        <PrimaryButton title="下一步：编辑题目" onPress={onSubmit} disabled={loading} style={{ marginTop: spacing.sm }} />
+        <PrimaryButton
+          title={rotating ? "正在旋转并重新识别..." : "图片横了？旋转 90° 重新识别"}
+          variant="ghost"
+          onPress={() => void rotateAndRecognize()}
+          disabled={loading || rotating}
+          style={{ marginTop: spacing.sm }}
+        />
+
+        <PrimaryButton title="下一步：编辑题目" onPress={onSubmit} disabled={loading || rotating} style={{ marginTop: spacing.sm }} />
         <AppText variant="caption" style={styles.hint}>
           拖拽框可移动，选中后拖动右下角圆点缩放；题号可手动修改。识别结果仅为候选，请校对后再保存。
         </AppText>

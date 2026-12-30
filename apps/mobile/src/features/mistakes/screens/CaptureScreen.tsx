@@ -35,10 +35,11 @@ export function CaptureScreen({ navigation }: Props) {
 
   /** 处理一组选中的图片：逐张入队并立即上传 */
   const handleAssets = useCallback(
-    async (assets: Array<{ uri: string; width?: number; height?: number }>) => {
+    async (assets: Array<{ uri: string; width?: number; height?: number; exif?: Record<string, unknown> | null }>) => {
       const ids: string[] = [];
       for (const asset of assets) {
-        ids.push(await enqueue(asset.uri, asset.width, asset.height));
+        // exif 用于压缩前按 Orientation 摆正照片方向（避免竖拍照片被横着上传/识别）
+        ids.push(await enqueue(asset.uri, asset.width, asset.height, asset.exif ?? null));
       }
       // 等待状态刷新后再触发上传（enqueue 内部 setItems 已在同一次渲染批次中）
       await new Promise((r) => setTimeout(r, 0));
@@ -52,9 +53,9 @@ export function CaptureScreen({ navigation }: Props) {
   const takePhoto = useCallback(async () => {
     const ok = await ensureCameraPermission();
     if (!ok) return;
-    const res = await ImagePicker.launchCameraAsync({ quality: 1, allowsEditing: false });
+    const res = await ImagePicker.launchCameraAsync({ quality: 1, allowsEditing: false, exif: true });
     if (res.canceled || res.assets.length === 0) return;
-    await handleAssets(res.assets.map((a) => ({ uri: a.uri, width: a.width, height: a.height })));
+    await handleAssets(res.assets.map((a) => ({ uri: a.uri, width: a.width, height: a.height, exif: a.exif ?? null })));
   }, [handleAssets]);
 
   const pickImages = useCallback(async () => {
@@ -65,9 +66,10 @@ export function CaptureScreen({ navigation }: Props) {
       allowsMultipleSelection: true,
       selectionLimit: 9,
       quality: 1,
+      exif: true,
     });
     if (res.canceled || res.assets.length === 0) return;
-    await handleAssets(res.assets.map((a) => ({ uri: a.uri, width: a.width, height: a.height })));
+    await handleAssets(res.assets.map((a) => ({ uri: a.uri, width: a.width, height: a.height, exif: a.exif ?? null })));
   }, [handleAssets]);
 
   /** 进入框选校正：对每个已上传完成的图片进行 OCR 与人工校正（逐张） */

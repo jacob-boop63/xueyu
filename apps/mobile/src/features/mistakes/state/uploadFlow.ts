@@ -20,24 +20,57 @@ export interface CompressedImage {
   size: number;
 }
 
-/** 本地压缩：限制最长边 1600px，质量 0.7，统一转 JPEG（减小上传体积） */
-export async function compressImage(uri: string, width?: number, height?: number): Promise<CompressedImage> {
+/**
+ * 从照片 EXIF 里读方向，换算成「顺时针需要旋转的角度」。
+ * - expo-image-manipulator 在 Android 上不会自动应用 EXIF 方向（解码时忽略 Orientation），
+ *   相机竖拍/横拍的照片像素可能横躺，若不做这步，上传后图片是歪的、OCR 也会识别失败。
+ * - 常见值：1=正常；3=需转 180°；6=需顺时针转 90°；8=需顺时针转 270°（即逆时针 90°）。
+ *   其余（镜像类 2/4/5/7 或缺失）按 0 处理。
+ */
+export function rotationFromExif(exif?: Record<string, unknown> | null): 0 | 90 | 180 | 270 {
+  if (!exif) return 0;
+  const raw = exif["Orientation"] ?? exif["orientation"];
+  const o = Number(raw);
+  if (o === 3) return 180;
+  if (o === 6) return 90;
+  if (o === 8) return 270;
+  return 0;
+}
+
+/**
+ * 本地压缩：先按 EXIF 摆正方向 → 限制最长边 1600px → 质量 0.7 → 统一转 JPEG（减小上传体积）。
+ * 输出图片的像素方向即「人眼看到的正向」，上传、OCR、框选校正、后续导出都基于同一坐标系。
+ * @param exif 拍照/选图时由 expo-image-picker 返回的 EXIF（含 Orientation）；没有则按 0
+ */
+export async function compressImage(
+  uri: string,
+  width?: number,
+  height?: number,
+  exif?: Record<string, unknown> | null,
+): Promise<CompressedImage> {
   let outUri = uri;
   let outW = width ?? 0;
   let outH = height ?? 0;
   try {
+    const rotation = rotationFromExif(exif);
     const actions: ImageManipulator.Action[] = [];
-    if (width && height && Math.max(width, height) > MAX_EDGE) {
-      const scale = MAX_EDGE / Math.max(width, height);
-      actions.push({ resize: { width: Math.round(width * scale) } });
+    // 1) 按 EXIF 显式旋转（正数为顺时针）
+    if (rotation !== 0) actions.push({ rotate: rotation });
+    // 2) 旋转 90/270 后宽高互换，按「摆正后」的尺寸计算缩放
+    const swapped = rotation === 90 || rotation === 270;
+    const effW = swapped ? height : width;
+    const effH = swapped ? width : height;
+    if (effW && effH && Math.max(effW, effH) > MAX_EDGE) {
+      const scale = MAX_EDGE / Math.max(effW, effH);
+      actions.push({ resize: { width: Math.round(effW * scale) } });
     }
     const result = await ImageManipulator.manipulateAsync(uri, actions, {
       compress: COMPRESS_QUALITY,
       format: ImageManipulator.SaveFormat.JPEG,
     });
     outUri = result.uri;
-    outW = result.width ?? outW;
-    outH = result.height ?? outH;
+    outW = result.width ?? (effW || outW);
+    outH = result.height ?? (effH || outH);
   } catch {
     // 压缩失败（格式异常等）回退原图，仍可上传（服务端会再校验类型）
   }

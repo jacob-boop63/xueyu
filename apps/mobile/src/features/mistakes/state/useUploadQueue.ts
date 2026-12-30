@@ -47,9 +47,14 @@ export function useUploadQueue() {
 
   /** 把一张图片加入队列（自动压缩）；返回 localId */
   const enqueue = useCallback(
-    async (uri: string, width?: number, height?: number): Promise<string> => {
+    async (
+      uri: string,
+      width?: number,
+      height?: number,
+      exif?: Record<string, unknown> | null,
+    ): Promise<string> => {
       const localId = newTaskId();
-      const compressed = await compressImage(uri, width, height);
+      const compressed = await compressImage(uri, width, height, exif);
       const task: UploadItem = {
         localId,
         localUri: compressed.uri,
