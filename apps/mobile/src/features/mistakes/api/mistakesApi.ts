@@ -1,3 +1,4 @@
+import { File, UploadType } from "expo-file-system";
 import type { FileAssetDTO, PresignResponse } from "@xueyu/shared";
 import { apiRequest } from "../../../shared/api/client.js";
 
@@ -11,34 +12,49 @@ export function presignUpload(input: {
   return apiRequest<PresignResponse>("/api/v1/files/presign", { method: "POST", body: input });
 }
 
-/** 预签名直传 PUT 到对象存储（带进度回调）；返回 null 表示网络失败可重试 */
-export async function putToSignedUrl(
+/**
+ * 把本地文件通过原生上传（expo-file-system）PUT 到预签名地址（带进度回调）。
+ *
+ * 不能用 `fetch(fileUri).then(r => r.blob())`：Expo 的 OkHttpFileUrlInterceptor 不会解码
+ * URL 里的百分号编码，路径一旦含中文（归档目录 `学屿/错题照片/2026-12-30-数学/`）就找不到文件，
+ * 返回 404 文本 "File not found"，结果把 14 字节文本当成 JPEG 传上去，confirm 必然 415。
+ * 原生上传直接按文件路径读取字节并流式发送，非 ASCII 路径、弱网进度都正常。
+ */
+export async function putFileToSignedUrl(
   uploadUrl: string,
   headers: Record<string, string>,
-  blob: Blob,
-  onProgress?: (loaded: number, total: number) => void,
-  signal?: AbortSignal,
-): Promise<{ ok: boolean; message?: string }> {
+  localUri: string,
+  opts?: {
+    mimeType?: string;
+    onProgress?: (loaded: number, total: number) => void;
+    signal?: AbortSignal;
+  },
+): Promise<{ ok: boolean; message?: string; size?: number }> {
   try {
-    // RN 的 fetch 不支持上传进度；用 XMLHttpRequest 获取 progress 事件
-    return await new Promise((resolve) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("PUT", uploadUrl, true);
-      for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable) onProgress?.(ev.loaded, ev.total);
-      };
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve({ ok: true });
-        else resolve({ ok: false, message: `上传失败（HTTP ${xhr.status}）` });
-      };
-      xhr.onerror = () => resolve({ ok: false, message: "网络异常，上传失败" });
-      xhr.onabort = () => resolve({ ok: false, message: "上传已取消" });
-      signal?.addEventListener("abort", () => xhr.abort());
-      xhr.send(blob);
+    const file = new File(localUri);
+    if (!file.exists) return { ok: false, message: "本地照片不存在，请重新拍摄或选择" };
+    const size = file.size ?? 0;
+    if (size <= 0) return { ok: false, message: "本地照片为空文件，请重新拍摄或选择" };
+
+    const task = file.createUploadTask(uploadUrl, {
+      httpMethod: "PUT",
+      uploadType: UploadType.BINARY_CONTENT,
+      headers,
+      mimeType: opts?.mimeType,
+      onProgress: ({ bytesSent, totalBytes }) => {
+        opts?.onProgress?.(bytesSent, totalBytes > 0 ? totalBytes : size);
+      },
+      signal: opts?.signal,
     });
+    const res = await task.uploadAsync();
+    if (res.status >= 200 && res.status < 300) return { ok: true, size };
+    return { ok: false, message: `上传失败（HTTP ${res.status}）` };
   } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : "上传失败" };
+    const msg = e instanceof Error ? e.message : String(e ?? "");
+    if (/does not exist|ENOENT|No such file|FileNotFound/i.test(msg)) {
+      return { ok: false, message: "本地照片不存在，请重新拍摄或选择" };
+    }
+    return { ok: false, message: msg ? `网络异常，上传失败（${msg}）` : "网络异常，上传失败" };
   }
 }
 

@@ -260,6 +260,7 @@ export function CaptureScreen({ navigation }: Props) {
     .filter((i) => i.status === "done" && i.fileId)
     .map((i) => ({ localId: i.localId, fileId: i.fileId!, localUri: i.localUri }));
   const pendingCount = items.filter((i) => i.status === "pending" || i.status === "failed").length;
+  const failedItems = items.filter((i) => i.status === "failed");
   const uploadingCount = items.filter((i) => i.status === "uploading").length;
   const folderLabel = `${todayStr()}-${subject}`;
 
@@ -353,6 +354,11 @@ export function CaptureScreen({ navigation }: Props) {
                   {processing ? "正在压缩、归档并上传..." : "正在上传..."}
                 </AppText>
               </View>
+            ) : null}
+            {failedItems.length > 0 ? (
+              <AppText variant="caption" color={colors.danger} style={styles.failReason}>
+                {`上传失败：${failedItems[0]!.error ?? "请检查网络后重试"}`}
+              </AppText>
             ) : null}
             {pendingCount > 0 ? (
               <PrimaryButton
@@ -487,6 +493,7 @@ const styles = StyleSheet.create({
   removeText: { color: "#fff", fontSize: 11, fontWeight: "700" },
   processingRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginTop: spacing.md },
   batchHint: { marginTop: spacing.md, textAlign: "center" },
+  failReason: { marginTop: spacing.sm, textAlign: "center" },
   bottomBar: {
     flexDirection: "row",
     gap: spacing.md,

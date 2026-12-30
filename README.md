@@ -308,3 +308,13 @@ npx eas-cli build -p ios --profile production    # iOS 需 Apple 开发者签名
 - 接口：`POST /api/v1/dev/logs`（手机端批量上报；仅启用 devlog 的环境有效，生产 404）；`GET /api/v1/dev/logs?limit=200&source=all|server|client`（请求头 `x-dev-key: xueyu-dev`，回读尾部日志）。
 - 配置：`DEV_LOG=true|false`（默认 true；test/生产不写）、`DEV_LOG_DIR`、`DEV_LOG_KEY`。
 - 排查方式：手机操作后直接看 `apps/api/var/lite/devlog/`（或 GET 接口）→ `ocr_page` 的 blocks 可离线重放切题算法；`file_upload`/`scan` 的 `key` 对应磁盘上的真实原图/扫描图。
+
+### 13.5 修复 v0.5.0 照片无法上传（中文归档路径 + fetch(file://) 的坑，v0.5.1）
+- **现象**：拍摄页 3 张照片一直「未上传」，重试无效；服务端日志里 `PUT` 返回 200，但 `POST /files/:id/confirm` 一律 **415**「文件内容不是受支持的图片」。
+- **根因**：新加的归档目录含中文（`学屿/错题照片/2026-12-30-数学/`）。v0.5.0 用 `fetch(localUri).then(r => r.blob())` 读本地照片再传；而 Expo 的 `OkHttpFileUrlInterceptor` 把 `file://` 转成 OkHttp URL 后**没有解码百分号编码**，中文路径直接按 `%E5%AD%A6...` 去找文件 → 返回 404 文本 `File not found`（14 字节）。客户端没检查 `r.ok`，把这 14 字节文本当成 JPEG PUT 上去（服务端不验内容，PUT 照常 200），到 confirm 校验魔数时才 415。
+- **修复**：
+  - `mistakesApi.ts` 新增 `putFileToSignedUrl`：改用 `expo-file-system` 的 `File.createUploadTask(..., UploadType.BINARY_CONTENT)` 原生流式上传（按真实文件路径读字节，带进度，非 ASCII 路径无问题）；移除旧的 `putToSignedUrl(blob)`。
+  - `uploadFlow.ts` 上传前检查本地文件存在且非空、用真实文件大小 presign / confirm；错误信息区分「本地照片不存在」与网络失败。
+  - `CaptureScreen` 显示第一张失败照片的具体原因（不再只有「重试」角标）。
+- 旧版本留下的坏文件（内容为 `File not found` 的 14 字节 `.jpg`）已从 `apps/api/var/lite/files/` 清理。
+- 排查依据：`apps/api/var/lite/devlog/client-2026-12-30.jsonl` 中 `confirm` 的 `requestBody.size=14` 与 `error` 字段。

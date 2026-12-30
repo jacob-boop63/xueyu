@@ -1,6 +1,6 @@
 import * as ImageManipulator from "expo-image-manipulator";
 import { File } from "expo-file-system";
-import { confirmUpload, presignUpload, putToSignedUrl } from "../api/mistakesApi.js";
+import { confirmUpload, presignUpload, putFileToSignedUrl } from "../api/mistakesApi.js";
 import { ApiError } from "../../../shared/api/client.js";
 import type { UploadTask } from "../../../shared/storage/uploadQueue.js";
 
@@ -94,24 +94,34 @@ export async function uploadCompressedImage(
   task: Pick<UploadTask, "localUri" | "mimeType" | "size" | "width" | "height">,
   onProgress?: (ratio: number) => void,
 ): Promise<string> {
+  // 上传前先确认本地文件还在（归档/清理可能已把它删掉），并取真实大小
+  const local = new File(task.localUri);
+  if (!local.exists) {
+    throw new ApiError(0, "LOCAL_FILE_MISSING", "本地照片不存在，请重新拍摄或选择");
+  }
+  const localSize = local.size ?? task.size;
+
   const presign = await presignUpload({
     mimeType: task.mimeType,
-    size: Math.max(task.size, 1),
+    size: Math.max(localSize, 1),
     width: task.width,
     height: task.height,
   });
 
-  const blob = await fetch(task.localUri).then((r) => r.blob());
-  const put = await putToSignedUrl(presign.uploadUrl, presign.headers, blob, (loaded, total) => {
-    onProgress?.(Math.min(0.95, loaded / Math.max(total, 1)));
+  // 走原生文件上传（不吃 fetch(file://) 中文路径的坑）
+  const put = await putFileToSignedUrl(presign.uploadUrl, presign.headers, task.localUri, {
+    mimeType: task.mimeType,
+    onProgress: (loaded, total) => {
+      onProgress?.(Math.min(0.95, loaded / Math.max(total, 1)));
+    },
   });
   if (!put.ok) {
-    // 网络类失败标记为可重试
+    // 网络/本地文件类失败标记为可重试
     throw new ApiError(0, "UPLOAD_FAILED", put.message ?? "上传失败，请重试");
   }
 
   const asset = await confirmUpload(presign.fileId, {
-    size: blob.size,
+    size: put.size ?? localSize,
     width: task.width,
     height: task.height,
   });
