@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { inflateRawSync } from "node:zlib";
+import sharp from "sharp";
 import { buildDocxBuffer, resolveFields } from "../modules/export/docx.js";
+import { cropQuestionImage } from "../modules/export/service.js";
 import type { QuestionRecord } from "../modules/collections/service.js";
 import { buildTestApp, makeStorage, registerUser, seedImage } from "./helpers.js";
 
@@ -131,6 +133,44 @@ describe("docx 生成（真实 zip + document.xml 断言）", () => {
     expect(resolveFields("Q_AND_ANALYSIS", {})).toMatchObject({ answer: false, analysis: true });
     expect(resolveFields("FULL", {})).toMatchObject({ answer: true, analysis: true, knowledge: true });
     expect(resolveFields("FULL", { includeErrorReason: true })).toMatchObject({ errorReason: true });
+  });
+
+  it("有题目裁剪图时：只嵌入原题图（不输出 OCR 题干/选项文字），解析字段照常输出；STEM_ONLY 仅图片", async () => {
+    const img = await sharp({ create: { width: 120, height: 60, channels: 3, background: "#ffffff" } }).jpeg().toBuffer();
+    const q = makeQ({
+      id: "q-img",
+      stem: "OCR 题干文字不应出现在 Word 里",
+      options: [{ label: "A", text: "选项文字不应出现" }],
+      sourceImageId: "file_x",
+      cropBox: { x: 0.1, y: 0.1, width: 0.8, height: 0.2 },
+    });
+    const questionImages = new Map([["q-img", { buffer: img, width: 120, height: 60 }]]);
+    const full = await buildDocxBuffer({ template: "FULL", collection: { title: "化学错题集" }, questions: [q], options: { questionImages } });
+    const fullXml = readDocxXml(full);
+    expect(fullXml).toContain("<w:drawing");
+    expect(fullXml).not.toContain("OCR 题干文字不应出现在 Word 里");
+    expect(fullXml).not.toContain("选项文字不应出现");
+    expect(fullXml).toContain("【答案】");
+    expect(fullXml).toContain("【解析】");
+    expect(fullXml).toContain("配方得 f(x)=(x+1)²-1。");
+
+    const stemOnly = await buildDocxBuffer({ template: "STEM_ONLY", collection: { title: "化学错题集" }, questions: [q], options: { questionImages } });
+    const stemXml = readDocxXml(stemOnly);
+    expect(stemXml).toContain("<w:drawing");
+    expect(stemXml).not.toContain("OCR 题干文字不应出现在 Word 里");
+    expect(stemXml).not.toContain("【答案】");
+    expect(stemXml).not.toContain("【解析】");
+  });
+
+  it("cropQuestionImage 按归一化裁剪框裁出原题图并返回实际宽高", async () => {
+    const src = await sharp({ create: { width: 800, height: 600, channels: 3, background: "#ffffff" } }).jpeg().toBuffer();
+    const crop = await cropQuestionImage(src, { x: 0.25, y: 0.25, width: 0.5, height: 0.5 });
+    expect(crop).not.toBeNull();
+    expect(crop!.width).toBeGreaterThan(380);
+    expect(crop!.width).toBeLessThan(460);
+    expect(crop!.height).toBeGreaterThan(280);
+    expect(crop!.height).toBeLessThan(340);
+    expect(crop!.buffer.subarray(0, 2).toString("hex")).toBe("ffd8"); // JPEG
   });
 });
 

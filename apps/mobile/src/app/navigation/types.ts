@@ -22,8 +22,9 @@ export type RootStackParamList = {
   /** 多页连排：按拍摄/选择顺序传入多张已上传的页面（第 1 页在前） */
   MistakesMultiPage: { pages: Array<{ fileId: string; localUri: string }>; subject?: string };
   MistakesCollections: undefined;
+  /** 确认保存全部题目后：自动让 DeepSeek 看图解析并生成「原题文档 + 解析文档」 */
+  MistakesStudyDocs: { collectionId: string; questionIds: string[] };
   MistakesQuestionDetail: { questionId: string };
-  MistakesDocumentEditor: { collectionId: string };
   MistakesExport: { collectionId: string };
   MistakesConfirm: {
     fileId: string;

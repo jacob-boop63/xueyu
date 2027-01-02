@@ -31,7 +31,6 @@ const OPTION_LABELS: Array<{ key: keyof ExportOptionsState; label: string }> = [
   { key: "includeAnswer", label: "答案" },
   { key: "includeAnalysis", label: "解析" },
   { key: "includeKnowledgePoints", label: "知识点" },
-  { key: "includeOriginalImage", label: "原图" },
   { key: "includeErrorReason", label: "错因" },
   { key: "includeTags", label: "标签" },
 ];
@@ -98,16 +97,20 @@ export function ExportScreen({ route }: Props) {
     ];
 
     const renderOne = (q: (typeof questions)[number], prefix: string) => {
-      blocks.push({ label: `${prefix}题干`, text: q.stem || "（无题干）" });
-      if (q.options.length > 0) {
-        blocks.push({ label: "选项", text: q.options.map((o) => (typeof o === "string" ? o : `${o.label}. ${o.text}`)).join("\n") });
+      const hasCrop = Boolean(q.sourceImageId && q.cropBox);
+      if (hasCrop) {
+        blocks.push({ label: `${prefix}题目`, text: "原题图（扫描裁剪图直接嵌入 Word，不转文字，保留图形与排版）" });
+      } else {
+        blocks.push({ label: `${prefix}题干`, text: q.stem || "（无题干）" });
+        if (q.options.length > 0) {
+          blocks.push({ label: "选项", text: q.options.map((o) => (typeof o === "string" ? o : `${o.label}. ${o.text}`)).join("\n") });
+        }
       }
       if (fields.answer && q.answer) blocks.push({ label: "答案", text: q.answer });
       if (fields.analysis && q.analysis) blocks.push({ label: "解析", text: q.analysis });
       if (fields.knowledge && q.knowledgePoints.length > 0) blocks.push({ label: "知识点", text: q.knowledgePoints.join("、") });
       if (fields.errorReason && q.errorReason) blocks.push({ label: "错因", text: q.errorReason });
       if (fields.tags && q.tags.length > 0) blocks.push({ label: "标签", text: q.tags.join("、") });
-      if (fields.image && q.sourceImageId) blocks.push({ label: "原图", text: "（该题随附原图）" });
     };
 
     if (template === "BY_KNOWLEDGE") {

@@ -19,8 +19,12 @@ import type { CollectionRecord, QuestionRecord } from "../collections/service.js
  * - Q_AND_ANALYSIS  题目 + 解析（不含答案）
  * - BY_KNOWLEDGE    按知识点分组（组内小标题 + 每题内容）
  *
+ * 题目呈现原则（v0.6.0）：**以扫描图裁剪出的原题图为准，不把题目转成文字排版**。
+ * - 有题目裁剪图（options.questionImages 按题目 id 提供）→ 只插入图片，保留题干/选项/坐标图/仪器图原始排版；
+ * - 没有裁剪图（历史数据/无图题）→ 退回旧的文字渲染（题干 + 选项）。
+ *
  * 选项（options）：
- * - includeAnswer / includeAnalysis / includeOriginalImage / includeKnowledgePoints / includeErrorReason / includeTags
+ * - includeAnswer / includeAnalysis / includeKnowledgePoints / includeErrorReason / includeTags
  *   其中模板会强制「必须包含」的字段（如 FULL 一定含答案），其余按选项开关。
  */
 
@@ -35,8 +39,8 @@ export interface ExportOptions {
   title?: string;
   /** 生成时间（ISO），缺省 now */
   generatedAt?: string;
-  /** 原图字节（按 sourceImageId 提供；没有原图则跳过图片） */
-  images?: Map<string, { buffer: Buffer; width: number; height: number }>;
+  /** 题目裁剪图（key = question.id，由扫描增强图按 cropBox 裁出）；有则替代文字渲染 */
+  questionImages?: Map<string, { buffer: Buffer; width: number; height: number }>;
 }
 
 export interface BuildDocxInput {
@@ -97,7 +101,7 @@ export function buildDocxDocument(input: BuildDocxInput): Document {
   const fields = resolveFields(template, opt);
   const title = opt.title?.trim() || input.collection.title || "错题集";
   const generatedAt = opt.generatedAt ?? new Date().toISOString();
-  const images = opt.images ?? new Map();
+  const questionImages = opt.questionImages ?? new Map();
 
   const children: Array<Paragraph> = [];
 
@@ -117,75 +121,89 @@ export function buildDocxDocument(input: BuildDocxInput): Document {
   );
   children.push(new Paragraph({ children: [] }));
 
-  const renderQuestion = (q: QuestionRecord, numberLabel: string) => {
-    // 题干
-    children.push(
-      new Paragraph({
-        heading: HeadingLevel.HEADING_3,
-        children: [new TextRun({ text: `${numberLabel}${q.stem || "（无题干）"}`, bold: true, size: 24 })],
-      }),
-    );
-    // 选项
-    if (q.options.length > 0) {
-      q.options.forEach((o) => {
-        children.push(new Paragraph({ indent: { left: 360 }, children: [new TextRun({ text: optionText(o), size: 22 })] }));
-      });
+  /** 输出带标签的文本字段；多行内容拆成多段（首段带【标签】，其余缩进） */
+  const pushLabeled = (label: string, text: string) => {
+    const lines = String(text ?? "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    if (lines.length === 1) {
+      children.push(
+        new Paragraph({
+          spacing: { after: 40 },
+          children: [new TextRun({ text: label, bold: true }), new TextRun({ text: lines[0]! })],
+        }),
+      );
+      return;
     }
-    // 原图
-    if (fields.image && q.sourceImageId) {
-      const img = images.get(q.sourceImageId);
-      if (img) {
-        children.push(
-          new Paragraph({
-            children: [
-              new ImageRun({
-                data: img.buffer,
-                transformation: {
-                  width: Math.min(420, img.width || 420),
-                  height: Math.round(Math.min(420, img.width || 420) * ((img.height || 300) / (img.width || 420))),
-                },
-              } as never),
-            ],
-          }),
-        );
+    children.push(new Paragraph({ spacing: { after: 20 }, children: [new TextRun({ text: label, bold: true })] }));
+    for (const line of lines) {
+      children.push(
+        new Paragraph({
+          indent: { left: 240 },
+          spacing: { after: 20 },
+          children: [new TextRun({ text: line })],
+        }),
+      );
+    }
+  };
+
+  const renderQuestion = (q: QuestionRecord, numberLabel: string) => {
+    const qImg = questionImages.get(q.id);
+    if (qImg) {
+      // 原题图模式：直接嵌入扫描增强图按题目框裁出的图片（不转文字，图形/公式/选项排版原样保留）
+      const maxW = 600; // A4 默认页边距下正文宽约 6.3in ≈ 600px @96dpi
+      const natW = qImg.width || maxW;
+      const natH = qImg.height || Math.round(maxW * 0.75);
+      const dispW = Math.max(120, Math.min(maxW, natW));
+      const dispH = Math.max(40, Math.round(dispW * (natH / Math.max(natW, 1))));
+      children.push(
+        new Paragraph({
+          alignment: AlignmentType.LEFT,
+          spacing: { after: 80 },
+          children: [
+            new ImageRun({
+              data: qImg.buffer,
+              transformation: { width: dispW, height: dispH },
+            } as never),
+          ],
+        }),
+      );
+    } else {
+      // 无裁剪图（历史数据）兜底：沿用文字渲染
+      children.push(
+        new Paragraph({
+          heading: HeadingLevel.HEADING_3,
+          children: [new TextRun({ text: `${numberLabel}${q.stem || "（无题干）"}`, bold: true, size: 24 })],
+        }),
+      );
+      if (q.options.length > 0) {
+        q.options.forEach((o) => {
+          children.push(new Paragraph({ indent: { left: 360 }, children: [new TextRun({ text: optionText(o), size: 22 })] }));
+        });
       }
     }
-    if (fields.answer && q.answer) {
-      children.push(
-        new Paragraph({
-          children: [new TextRun({ text: "【答案】", bold: true }), new TextRun({ text: q.answer })],
-        }),
-      );
-    }
-    if (fields.analysis && q.analysis) {
-      children.push(
-        new Paragraph({
-          children: [new TextRun({ text: "【解析】", bold: true }), new TextRun({ text: q.analysis })],
-        }),
-      );
-    }
+    if (fields.answer && q.answer) pushLabeled("【答案】", q.answer);
+    if (fields.analysis && q.analysis) pushLabeled("【解析】", q.analysis);
     if (fields.knowledge && q.knowledgePoints.length > 0) {
       children.push(
         new Paragraph({
+          spacing: { after: 40 },
           children: [new TextRun({ text: "【知识点】", bold: true }), new TextRun({ text: q.knowledgePoints.join("、") })],
         }),
       );
     }
-    if (fields.errorReason && q.errorReason) {
-      children.push(
-        new Paragraph({
-          children: [new TextRun({ text: "【错因】", bold: true }), new TextRun({ text: q.errorReason })],
-        }),
-      );
-    }
+    if (fields.errorReason && q.errorReason) pushLabeled("【错因】", q.errorReason);
     if (fields.tags && q.tags.length > 0) {
       children.push(
         new Paragraph({
+          spacing: { after: 40 },
           children: [new TextRun({ text: "【标签】", bold: true }), new TextRun({ text: q.tags.join("、") })],
         }),
       );
     }
-    children.push(new Paragraph({ children: [] })); // 题间空行
+    children.push(new Paragraph({ spacing: { after: 120 }, children: [] })); // 题间空行
   };
 
   if (template === "BY_KNOWLEDGE") {

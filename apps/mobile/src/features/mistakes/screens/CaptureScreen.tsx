@@ -270,7 +270,7 @@ export function CaptureScreen({ navigation }: Props) {
         <View style={styles.header}>
           <AppText variant="title">拍错题</AppText>
           <AppText variant="caption" style={{ marginTop: 2 }}>
-            拍照支持连续连拍；拍完自动裁边、锐化、去彩色手写并切题
+            拍照支持连续连拍；拍完自动裁边、去阴影纯白底、锐化笔画、去彩色手写并切题
           </AppText>
         </View>
 

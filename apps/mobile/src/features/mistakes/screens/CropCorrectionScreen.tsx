@@ -377,7 +377,7 @@ export function CropCorrectionScreen({ route, navigation }: Props) {
           {remoteUri ? <Image source={{ uri: remoteUri }} style={styles.previewImage} resizeMode="contain" /> : null}
           <View style={styles.previewBar}>
             <AppText variant="caption" color="#fff" style={{ flex: 1 }}>
-              扫描增强图（已裁切纸页、锐化、去彩色手写）
+              扫描增强图（已裁切纸页、去阴影纯白底、笔画锐化、去彩色手写）
             </AppText>
             <Pressable onPress={() => setPreviewOpen(false)} style={styles.previewClose}>
               <AppText variant="body" color="#fff">关闭</AppText>

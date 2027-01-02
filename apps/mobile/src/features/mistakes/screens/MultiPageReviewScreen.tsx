@@ -376,7 +376,7 @@ export function MultiPageReviewScreen({ route, navigation }: Props) {
               {`共 ${pagesIn.length} 页 · 合并后 ${merged.length} 道题${crossPageCount > 0 ? `（其中 ${crossPageCount} 道跨页合并）` : ""}`}
             </AppText>
             <AppText variant="caption" style={{ marginTop: 2, marginBottom: spacing.xs }}>
-              下面显示的是「锐化 + 去手写」后的扫描图，框只是候选：点框选中后可拖动、拖右下角圆点缩放；也可新增/删除后逐题确认。
+              下面显示的是「去阴影白底 + 笔画锐化 + 去彩色手写」后的扫描图，框只是候选：点框选中后可拖动、拖右下角圆点缩放；也可新增/删除后逐题确认。
             </AppText>
 
             {/* 页切换 */}
@@ -518,7 +518,7 @@ export function MultiPageReviewScreen({ route, navigation }: Props) {
           )}
           <View style={styles.previewBar}>
             <AppText variant="caption" color="#fff" style={{ flex: 1 }}>
-              {`第 ${(previewIndex ?? 0) + 1} 页 · 扫描增强图（已裁切纸页、锐化、去彩色手写）`}
+              {`第 ${(previewIndex ?? 0) + 1} 页 · 扫描增强图（已裁切纸页、去阴影纯白底、笔画锐化、去彩色手写）`}
             </AppText>
             <Pressable onPress={() => setPreviewIndex(null)} style={styles.previewClose}>
               <AppText variant="body" color="#fff">关闭</AppText>

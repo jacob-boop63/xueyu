@@ -13,9 +13,9 @@ import { ScanPreviewScreen } from "../../features/mistakes/screens/ScanPreviewSc
 import { CropCorrectionScreen } from "../../features/mistakes/screens/CropCorrectionScreen.js";
 import { MultiPageReviewScreen } from "../../features/mistakes/screens/MultiPageReviewScreen.js";
 import { QuestionConfirmScreen } from "../../features/mistakes/screens/QuestionConfirmScreen.js";
+import { StudyDocsScreen } from "../../features/mistakes/screens/StudyDocsScreen.js";
 import { CollectionsScreen } from "../../features/mistakes/screens/CollectionsScreen.js";
 import { QuestionDetailScreen } from "../../features/mistakes/screens/QuestionDetailScreen.js";
-import { DocumentEditorScreen } from "../../features/mistakes/screens/DocumentEditorScreen.js";
 import { ExportScreen } from "../../features/mistakes/screens/ExportScreen.js";
 import { MODULE_REGISTRY } from "./moduleRegistry.js";
 import type { RootStackParamList } from "./types.js";
@@ -34,9 +34,9 @@ const SCREEN_COMPONENTS: Record<string, React.ComponentType<any>> = {
   MistakesCropCorrection: CropCorrectionScreen,
   MistakesMultiPage: MultiPageReviewScreen,
   MistakesConfirm: QuestionConfirmScreen,
+  MistakesStudyDocs: StudyDocsScreen,
   MistakesCollections: CollectionsScreen,
   MistakesQuestionDetail: QuestionDetailScreen,
-  MistakesDocumentEditor: DocumentEditorScreen,
   MistakesExport: ExportScreen,
 };
 

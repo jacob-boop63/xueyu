@@ -26,7 +26,7 @@ interface ModeResult {
 }
 
 const MODES: Array<{ key: ScanMode; label: string; sub: string }> = [
-  { key: "enhance", label: "智能增强", sub: "裁边+锐化+去手写" },
+  { key: "enhance", label: "智能增强", sub: "裁边+白底+锐化+去手写" },
   { key: "crop", label: "仅裁边", sub: "保留原色" },
   { key: "raw", label: "原图", sub: "不处理" },
 ];
@@ -181,7 +181,7 @@ export function ScanPreviewScreen({ navigation, route }: Props) {
       <ScrollView contentContainerStyle={styles.container}>
         <AppText variant="caption" style={{ marginBottom: spacing.sm }}>
           {mode === "enhance"
-            ? "已自动裁切纸页、锐化清晰度并去除彩色手写（红笔/蓝笔等）；图形、公式等材料保留在图片里。"
+            ? "已自动裁切纸页、去阴影并压成纯白底、锐化笔画边缘，并去除彩色手写（红笔/蓝笔/荧光笔等）；黑色或铅笔手写与印刷字颜色相同，无法自动区分；图形、公式等材料保留在图片里。"
             : mode === "crop"
               ? "仅自动裁切纸页四边，保留原色。"
               : "原始照片，不做任何处理。"}
@@ -197,7 +197,7 @@ export function ScanPreviewScreen({ navigation, route }: Props) {
             <View style={styles.previewPlaceholder}>
               <ActivityIndicator color={colors.primary} size="large" />
               <AppText variant="caption" style={{ marginTop: spacing.sm }}>
-                {busy ? "正在裁切纸页、锐化、去手写..." : "暂无预览"}
+                {busy ? "正在裁切纸页、去阴影白底、锐化、去手写..." : "暂无预览"}
               </AppText>
             </View>
           )}

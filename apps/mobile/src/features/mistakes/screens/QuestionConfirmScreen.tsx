@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -8,6 +8,7 @@ import {
   QUESTION_TYPES,
   QUESTION_TYPE_LABELS,
   SUBJECTS,
+  type DetectedQuestion,
   type MasteryStatus,
   type QuestionOption,
   type QuestionType,
@@ -15,13 +16,7 @@ import {
 import { AppText, ErrorBanner, PrimaryButton } from "../../../shared/components/Theme.js";
 import { colors, radius, spacing } from "../../../shared/theme.js";
 import { ApiError } from "../../../shared/api/client.js";
-import {
-  createCollectionApi,
-  listCollectionsApi,
-  mergeQuestionApi,
-  saveQuestionApi,
-  type SaveQuestionPayload,
-} from "../api/collectionsApi.js";
+import { createCollectionApi, listCollectionsApi, saveQuestionApi } from "../api/collectionsApi.js";
 import { QuestionCropImage } from "../components/QuestionCropImage.js";
 import { markBatchSaved } from "../state/photoStore.js";
 import { logEvent } from "../../../shared/debug/devLog.js";
@@ -29,14 +24,20 @@ import type { RootStackParamList } from "../../../app/navigation/types.js";
 
 type Props = NativeStackScreenProps<RootStackParamList, "MistakesConfirm">;
 
-/** 收集某道题对应的 OCR 文本块（由框选校正传入的 blockIds 决定；没有则退回整页原文） */
+interface QuestionDraft {
+  questionNumber: string;
+  stem: string;
+  optionsText: string;
+}
+
+/** 收集某道题对应的 OCR 文本块（由框选校正传入的 blockIds 决定） */
 function blocksTextFor(question: { blockIds: string[] }, rawBlocks?: Record<string, string>): string {
   if (!rawBlocks) return "";
   const picked = question.blockIds.map((id) => rawBlocks[id]).filter((t): t is string => Boolean(t));
   return picked.join("\n");
 }
 
-/** 把 OCR 原文拆成题目/选项的简化草稿（用户必须确认，不做不可逆的自动整理） */
+/** 把 OCR 原文拆成题目/选项的简化草稿（仅作预填，题目本身以图片为准，用户可改可留空） */
 function draftFromOcr(rawText: string, questionNumber: string): { stem: string; options: QuestionOption[] } {
   const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const norm = questionNumber.replace(/[第题()（）.、]/g, "");
@@ -49,7 +50,6 @@ function draftFromOcr(rawText: string, questionNumber: string): { stem: string; 
     else if (/^[A-D]\s*\S/.test(l) && optionLines.length === 0 && stemLines.length > 0) optionLines.push(l);
     else stemLines.push(l);
   }
-  // 去题号前缀
   const stem = stemLines
     .join("\n")
     .replace(/^第?\s*[0-9０-９一二三四五六七八九十①-⑳]+\s*[题.、．)）:：]?\s*/u, "")
@@ -58,27 +58,39 @@ function draftFromOcr(rawText: string, questionNumber: string): { stem: string; 
   return { stem, options };
 }
 
+function makeDraft(q: DetectedQuestion, rawBlocks?: Record<string, string>): QuestionDraft {
+  const d = draftFromOcr(blocksTextFor(q, rawBlocks), q.questionNumber);
+  return { questionNumber: q.questionNumber, stem: d.stem, optionsText: d.options.join("\n") };
+}
+
+/**
+ * 确认题目页（v0.6.0）：
+ * - 上面逐题 tab 校对每道题的原题图（扫描增强图按题目框裁剪）与 OCR 草稿（可留空/可修改）
+ * - 主按钮「确认这 N 道题并生成 Word 文档」一次保存全部题目（不再逐题点保存），
+ *   随后进入「生成错题文档」页：DeepSeek 看原题图生成答案与解析 → 自动产出两份 Word（原题文档 + 解析文档）
+ */
 export function QuestionConfirmScreen({ route, navigation }: Props) {
   const { fileId, questions, rawText, rawBlocks, mode, provider, questionMedia, subject: subjectIn } = route.params;
 
   const [idx, setIdx] = useState(0);
-  /** 已成功保存的题目下标（多题批量保存时避免重复保存） */
+  const [drafts, setDrafts] = useState<QuestionDraft[]>(() => questions.map((q) => makeDraft(q, rawBlocks)));
+  /** 已保存题目的云端 id（下标 → id）；部分失败重试时用于跳过已存题 */
+  const savedIdsRef = useRef<Record<number, string>>({});
   const [savedIdx, setSavedIdx] = useState<number[]>([]);
-  const q0 = questions[0]!;
-  /**
-   * 多页合并后每道题可能来自不同页：优先用 questionMedia[当前题.id] 的图片与 fileId，
-   * 单页流程没有 questionMedia 时退回顶层 fileId/localUri。
-   */
-  const activeMedia = questionMedia?.[questions[idx]?.id ?? ""];
+
+  const curQ = questions[idx] ?? questions[0]!;
+  const draft = drafts[idx] ?? makeDraft(curQ, rawBlocks);
+  const activeMedia = questionMedia?.[curQ.id];
   const activeFileId = activeMedia?.fileId ?? fileId;
 
-  // ---- 表单状态（进入可编辑确认页，用户确认后才保存） ----
-  // 题目以「扫描图裁剪出的图片」为准；OCR 文本只按当前题自己包含的文本块生成草稿（不再退回整页原文，避免串题）
-  const scopedTextFor = (question: { blockIds: string[]; questionNumber: string }) => blocksTextFor(question, rawBlocks);
-  const draft = useMemo(() => draftFromOcr(scopedTextFor(q0), q0.questionNumber), [rawBlocks, q0.questionNumber]);
-  const [questionNumber, setQuestionNumber] = useState(q0.questionNumber);
-  const [stem, setStem] = useState(draft.stem);
-  const [optionsText, setOptionsText] = useState(draft.options.join("\n"));
+  const updateDraft = useCallback(
+    (patch: Partial<QuestionDraft>) => {
+      setDrafts((prev) => prev.map((d, i) => (i === idx ? { ...d, ...patch } : d)));
+    },
+    [idx],
+  );
+
+  // ---- 本批共用字段 ----
   const [subject, setSubject] = useState<string>(subjectIn || "数学");
   const [questionType, setQuestionType] = useState<QuestionType>("single_choice");
   const [knowledgeText, setKnowledgeText] = useState("");
@@ -86,26 +98,15 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
   const [tagsText, setTagsText] = useState("");
   const [mastery, setMastery] = useState<MasteryStatus>("NEW");
 
-  // 切到另一道题（点题号 tab，或保存后自动跳到下一题）时，用该题自己的 OCR 草稿重置表单
-  useEffect(() => {
-    const q = questions[idx];
-    if (!q) return;
-    const d = draftFromOcr(scopedTextFor(q), q.questionNumber);
-    setQuestionNumber(q.questionNumber);
-    setStem(d.stem);
-    setOptionsText(d.options.join("\n"));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idx]);
-
-  // 目标错题集：默认「我的错题集」，可在下拉选择已有集合
+  // ---- 目标错题集 ----
   const [collections, setCollections] = useState<Array<{ id: string; title: string }>>([]);
   const [collectionId, setCollectionId] = useState<string | null>(null);
   const [showCollectionPicker, setShowCollectionPicker] = useState(false);
   const [collectionTitle, setCollectionTitle] = useState("我的错题集");
 
   const [saving, setSaving] = useState(false);
+  const [progressText, setProgressText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [duplicates, setDuplicates] = useState<Array<{ questionId: string; questionNumber?: string; stemPreview: string; similarity: number; reason: string }>>([]);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
   /** 确保目标集合存在（没有则创建「我的错题集」/ 用户起的名字） */
@@ -116,112 +117,92 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
     return created.id;
   }, [collectionId, collectionTitle, subject]);
 
-  /** 加载已有集合列表（失败不影响保存，会新建默认集合） */
+  /** 加载已有集合列表（失败不打断：仍可新建默认集合） */
   const loadCollections = useCallback(async () => {
     try {
       const list = await listCollectionsApi();
       setCollections(list.map((c) => ({ id: c.id, title: c.title })));
     } catch {
-      Alert.alert("加载失败", "暂时无法获取错题集列表，保存时会自动新建「我的错题集」。");
+      // ignore：保存时会自动新建
     }
   }, []);
 
-  const buildPayload = useCallback(
-    (force: boolean): SaveQuestionPayload => ({
-      questionNumber: questionNumber.trim(),
-      stem: stem.trim(),
-      options: optionsText
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .map((t, i) => ({ label: String.fromCharCode(65 + i), text: t })),
-      subject,
-      questionType,
-      knowledgePoints: knowledgeText.split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
-      errorReason: errorReason.trim() || null,
-      tags: tagsText.split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
-      rawOcrText: rawText || null,
-      cropBox: questions[idx]?.bbox ?? q0.bbox,
-      sourceImageId: activeFileId,
-      masteryStatus: mastery,
-      status: "CONFIRMED",
-      force,
-    }),
-    [questionNumber, stem, optionsText, subject, questionType, knowledgeText, errorReason, tagsText, rawText, questions, idx, q0.bbox, activeFileId, mastery],
-  );
+  useEffect(() => {
+    void loadCollections();
+  }, [loadCollections]);
 
-  /** 保存（确认后入库）：命中重复时展示「合并 / 跳过 / 仍保存」 */
-  const onSave = useCallback(
-    async (force = false) => {
-      setError(null);
-      setSavedToast(null);
-      const hasPicture = Boolean(activeFileId && (questions[idx]?.bbox ?? q0.bbox));
-      if (!stem.trim() && !hasPicture) {
-        setError("题干不能为空（可先在上方编辑）");
-        return;
-      }
-      setSaving(true);
-      try {
-        const cid = await ensureCollection();
-        const result = await saveQuestionApi(cid, buildPayload(force));
-        if (!result.saved) {
-          setDuplicates(result.duplicates);
-          return;
+  /** 一次保存全部确认题目（force=true：不再逐题弹重复拦截，避免图片题空题干判重卡住流程） */
+  const onConfirmAll = useCallback(async () => {
+    setError(null);
+    setSavedToast(null);
+    setSaving(true);
+    try {
+      const cid = await ensureCollection();
+      for (let i = 0; i < questions.length; i++) {
+        if (savedIdsRef.current[i]) continue;
+        const q = questions[i]!;
+        const d = drafts[i] ?? makeDraft(q, rawBlocks);
+        const media = questionMedia?.[q.id];
+        const srcId = media?.fileId ?? fileId;
+        const hasPicture = Boolean(srcId && q.bbox);
+        if (!d.stem.trim() && !hasPicture) {
+          throw new Error(`第 ${i + 1} 题既没有题目图片也没有题干，请返回调整题目框`);
         }
-        setDuplicates([]);
-        setSavedToast("已保存到错题集");
-        // 这批照片已整理成错题集：保留 日期-学科 文件夹（否则离开流程时会删除）
-        void markBatchSaved();
-        void logEvent("question_saved", { questionId: result.question.id, questionNumber: result.question.questionNumber, idx });
-        // 多题：记录已保存的当前题；还有未保存的则提示继续下一题，否则回列表
-        const nextSaved = Array.from(new Set([...savedIdx, idx]));
-        setSavedIdx(nextSaved);
-        const nextIdx = questions.findIndex((_q, i) => !nextSaved.includes(i));
-        if (nextIdx >= 0) {
-          setIdx(nextIdx);
-          setSavedToast(`第 ${idx + 1} 题已保存，继续下一题`);
-        } else {
-          navigation.navigate("MistakesCollections");
-        }
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "保存失败，请重试");
-      } finally {
-        setSaving(false);
+        setProgressText(`正在保存第 ${i + 1}/${questions.length} 题...`);
+        const res = await saveQuestionApi(cid, {
+          questionNumber: d.questionNumber.trim(),
+          stem: d.stem.trim(),
+          options: d.optionsText
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .map((t, j) => ({ label: String.fromCharCode(65 + j), text: t })),
+          subject,
+          questionType,
+          knowledgePoints: knowledgeText.split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
+          errorReason: errorReason.trim() || null,
+          tags: tagsText.split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
+          rawOcrText: (blocksTextFor(q, rawBlocks) || rawText || "").slice(0, 19000) || null,
+          cropBox: q.bbox,
+          sourceImageId: srcId,
+          masteryStatus: mastery,
+          status: "CONFIRMED",
+          force: true,
+        });
+        if (!res.saved) throw new Error(`第 ${i + 1} 题保存被拦截，请重试`);
+        savedIdsRef.current[i] = res.question.id;
+        setSavedIdx((prev) => (prev.includes(i) ? prev : [...prev, i]));
+        void logEvent("question_saved", { questionId: res.question.id, questionNumber: res.question.questionNumber, idx: i });
       }
-    },
-    [ensureCollection, buildPayload, navigation, savedIdx, idx, questions, activeFileId, q0.bbox],
-  );
+      // 这批照片已整理成错题集：保留「日期-学科」文件夹
+      void markBatchSaved();
+      const orderedIds = questions.map((_, i) => savedIdsRef.current[i]).filter((v): v is string => Boolean(v));
+      void logEvent("batch_confirmed", { collectionId: cid, count: orderedIds.length, total: questions.length });
+      navigation.navigate("MistakesStudyDocs", { collectionId: cid, questionIds: orderedIds });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "保存失败，请重试");
+    } finally {
+      setSaving(false);
+      setProgressText(null);
+    }
+  }, [
+    ensureCollection,
+    questions,
+    drafts,
+    rawBlocks,
+    rawText,
+    questionMedia,
+    fileId,
+    subject,
+    questionType,
+    knowledgeText,
+    errorReason,
+    tagsText,
+    mastery,
+    navigation,
+  ]);
 
-  /** 把当前题合并到已有重复题（保留已有题，补齐字段），跳过本次保存 */
-  const onMergeInto = useCallback(
-    async (targetId: string) => {
-      setError(null);
-      setSaving(true);
-      try {
-        const cid = await ensureCollection();
-        const saved = await saveQuestionApi(cid, buildPayload(true));
-        if (!saved.saved) return;
-        await mergeQuestionApi(targetId, saved.question.id);
-        setDuplicates([]);
-        setSavedToast("已合并到已有题目");
-        void markBatchSaved();
-        void logEvent("question_merged", { targetId, questionId: saved.question.id });
-        navigation.navigate("MistakesCollections");
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "合并失败，请重试");
-      } finally {
-        setSaving(false);
-      }
-    },
-    [ensureCollection, buildPayload, navigation],
-  );
-
-  /** 跳过重复题（不保存当前题） */
-  const onSkipDuplicate = useCallback(() => {
-    setDuplicates([]);
-    setSavedToast("已跳过重复题");
-    navigation.navigate("MistakesCollections");
-  }, [navigation]);
+  const remaining = useMemo(() => questions.length - savedIdx.length, [questions.length, savedIdx.length]);
 
   return (
     <SafeAreaView style={styles.flex} edges={["bottom"]}>
@@ -241,7 +222,7 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
 
         <QuestionCropImage
           sourceImageId={activeFileId}
-          cropBox={questions[idx]?.bbox ?? q0.bbox}
+          cropBox={curQ.bbox}
           maxHeight={240}
           placeholderHeight={150}
           borderRadius={radius.md}
@@ -250,19 +231,15 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
 
         <View style={styles.row}>
           {questions.map((item, i) => (
-            <Pressable
-              key={item.id}
-              onPress={() => setIdx(i)}
-              style={[styles.tab, i === idx ? styles.tabOn : null]}
-            >
+            <Pressable key={item.id} onPress={() => setIdx(i)} style={[styles.tab, i === idx ? styles.tabOn : null]}>
               <AppText variant="caption" color={i === idx ? "#fff" : colors.text}>
-                {`${savedIdx.includes(i) ? "✓ " : ""}${item.questionNumber || `#${i + 1}`}`}
+                {`${savedIdx.includes(i) ? "✓ " : ""}${drafts[i]?.questionNumber || `#${i + 1}`}`}
               </AppText>
             </Pressable>
           ))}
         </View>
         <AppText variant="caption" style={{ marginBottom: spacing.xs }}>
-          {`上方图片是扫描增强图按题目框裁剪出的第 ${idx + 1}/${questions.length} 题（含图形/公式等材料，以图片为准）；下方文字只是 OCR 草稿，可留空或修改。`}
+          {`上方图片是扫描增强图按题目框裁剪出的第 ${idx + 1}/${questions.length} 题原题图（Word 中直接嵌入这张图，不转文字）；下方 OCR 草稿仅作检索，可留空或修改。`}
         </AppText>
 
         {/* 目标错题集 */}
@@ -273,7 +250,7 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
               style={[styles.input, { flex: 1 }]}
               value={collectionTitle}
               onChangeText={setCollectionTitle}
-              placeholder="错题集名称（如：高二数学错题集）"
+              placeholder="错题集名称（如：我的错题集）"
             />
             <PrimaryButton
               title={collections.length > 0 ? "选择已有" : "刷新列表"}
@@ -318,16 +295,33 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
           ) : null}
         </View>
 
-        {/* 结构化题目编辑 */}
+        {/* 结构化题目编辑（本批共用：科目/题型/知识点/错因/标签/掌握状态） */}
         <View style={styles.card}>
           <AppText variant="caption">题号</AppText>
-          <TextInput style={styles.input} value={questionNumber} onChangeText={setQuestionNumber} placeholder="如 1、(2)、①、第3题" />
+          <TextInput
+            style={styles.input}
+            value={draft.questionNumber}
+            onChangeText={(t) => updateDraft({ questionNumber: t })}
+            placeholder="如 1、(2)、①、第3题"
+          />
 
-          <AppText variant="caption">题干（OCR 草稿，可留空）</AppText>
-          <TextInput style={[styles.input, styles.multiline]} multiline value={stem} onChangeText={setStem} placeholder="可不填，题目以图片为准" />
+          <AppText variant="caption">题干（OCR 草稿，可留空；题目以图片为准）</AppText>
+          <TextInput
+            style={[styles.input, styles.multiline]}
+            multiline
+            value={draft.stem}
+            onChangeText={(t) => updateDraft({ stem: t })}
+            placeholder="可不填，题目以图片为准"
+          />
 
-          <AppText variant="caption">选项（每行一个）</AppText>
-          <TextInput style={[styles.input, styles.multiline]} multiline value={optionsText} onChangeText={setOptionsText} placeholder={"A. xxx\nB. xxx"} />
+          <AppText variant="caption">选项（每行一个，可留空）</AppText>
+          <TextInput
+            style={[styles.input, styles.multiline]}
+            multiline
+            value={draft.optionsText}
+            onChangeText={(t) => updateDraft({ optionsText: t })}
+            placeholder={"A. xxx\nB. xxx"}
+          />
 
           <AppText variant="caption">科目（点选）</AppText>
           <View style={styles.chips}>
@@ -371,38 +365,25 @@ export function QuestionConfirmScreen({ route, navigation }: Props) {
           <AppText variant="body" style={{ marginTop: spacing.xs }}>{rawText || "（无文本）"}</AppText>
         </View>
 
+        <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: spacing.md, textAlign: "center" }}>
+          {savedIdx.length > 0
+            ? `已保存 ${savedIdx.length}/${questions.length} 题，点下方按钮保存剩余 ${remaining} 题并继续生成 Word。`
+            : `点下方按钮将一次保存这 ${questions.length} 道题，并自动生成「原题文档 + 解析文档」两份 Word。`}
+        </AppText>
         <PrimaryButton
-          title={saving ? "保存中..." : "确认并保存到错题集"}
-          onPress={() => void onSave(false)}
+          title={saving ? progressText ?? "正在保存..." : `确认这 ${questions.length} 道题并生成 Word 文档`}
+          onPress={() => void onConfirmAll()}
           loading={saving}
-          style={{ marginTop: spacing.md }}
-        />
-        <PrimaryButton
-          title="返回框选校正"
-          variant="ghost"
-          onPress={() => navigation.goBack()}
+          disabled={saving}
           style={{ marginTop: spacing.sm }}
         />
-
-        {/* 重复题处理弹窗（内联展示，不阻塞页面状态） */}
-        {duplicates.length > 0 ? (
-          <View style={styles.dupBox}>
-            <AppText variant="subtitle">发现疑似重复题目</AppText>
-            {duplicates.map((d) => (
-              <View key={d.questionId} style={styles.dupItem}>
-                <AppText variant="body" numberOfLines={2}>
-                  {`${d.questionNumber || "未编号"} · ${d.stemPreview}`}
-                </AppText>
-                <AppText variant="caption">相似度 {(d.similarity * 100).toFixed(0)}%（{d.reason}）</AppText>
-                <View style={styles.row}>
-                  <PrimaryButton title="合并到它" style={styles.halfBtn} onPress={() => void onMergeInto(d.questionId)} />
-                  <PrimaryButton title="跳过" variant="ghost" style={styles.halfBtn} onPress={onSkipDuplicate} />
-                </View>
-              </View>
-            ))}
-            <PrimaryButton title="仍然保存为新题" variant="ghost" onPress={() => void onSave(true)} style={{ marginTop: spacing.sm }} />
-          </View>
-        ) : null}
+        <PrimaryButton
+          title="返回调整题目框"
+          variant="ghost"
+          onPress={() => navigation.goBack()}
+          disabled={saving}
+          style={{ marginTop: spacing.sm }}
+        />
       </ScrollView>
     </SafeAreaView>
   );
@@ -415,7 +396,6 @@ const styles = StyleSheet.create({
   bannerMock: { backgroundColor: "#FEF3C7" },
   bannerReal: { backgroundColor: "#D1FAE5" },
   toast: { backgroundColor: "#D1FAE5", borderRadius: radius.sm, padding: spacing.md, marginBottom: spacing.md },
-  image: { width: "100%", height: 180, borderRadius: radius.md, backgroundColor: "#111827", marginBottom: spacing.sm },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md },
   row: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
   tab: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.full, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, marginRight: spacing.sm, marginBottom: spacing.sm },
@@ -437,7 +417,4 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   optionRow: { paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   rawBox: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.xs },
-  dupBox: { backgroundColor: "#FEF3C7", borderRadius: radius.md, padding: spacing.md, marginTop: spacing.md },
-  dupItem: { backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing.md, marginTop: spacing.sm },
-  halfBtn: { flex: 1, minHeight: 42, paddingHorizontal: spacing.sm },
 });

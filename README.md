@@ -318,3 +318,37 @@ npx eas-cli build -p ios --profile production    # iOS 需 Apple 开发者签名
   - `CaptureScreen` 显示第一张失败照片的具体原因（不再只有「重试」角标）。
 - 旧版本留下的坏文件（内容为 `File not found` 的 14 字节 `.jpg`）已从 `apps/api/var/lite/files/` 清理。
 - 排查依据：`apps/api/var/lite/devlog/client-2026-12-30.jsonl` 中 `confirm` 的 `requestBody.size=14` 与 `error` 字段。
+
+## 14. 原题图 Word + 解析文档 + 白底扫描增强 + 一键确认（v0.6.0）
+
+### 14.1 为什么「框选 3 道题，导出的 Word 只有 1 道」（日志定位与修复）
+- 查 `apps/api/var/lite/devlog/`（21:33–21:36 时段）：OCR 合并得到 8 个候选框（真实 `multipage_merged`：`["1","2","3","4","","","9","10"]`）；之后**只有一次** `POST /collections/:id/questions`（`question_save`：题号 `2`，`idx=0`），没有任何其他题目的保存请求；导出（`POST /collections/:id/exports`，template=FULL）发生在 21:35:08，集合里当时确实只有 1 道题。导出的 docx `word/document.xml` 也确认只有 1 题且全为文字（无 `w:drawing`）。
+- 根因是旧确认页的交互：以为「确认」会保存全部框选题目，但旧流程每次只保存**当前这一题**，保存后仅自动切到下一题的 tab（提示“继续下一题”），其余题需要再点一次保存——实际只点了 1 次。
+- 修复（v0.6.0）：确认页重做，**一次「确认这 N 道题并生成 Word 文档」保存全部题目**（`force=true` 不再被重复拦截卡住；保留逐题草稿可改/可留空；部分失败重试会跳过已保存题）→ 自动进入「生成错题文档」页完成 AI 解析与两份 Word 的生成/下载。
+
+### 14.2 扫描增强升级（去阴影纯白底 + 笔画锐化 + 更宽的去手写判定）
+- 旧版 `greyscale().normalise().sharpen()` 只做全局对比度，纸面阴影/灰底会原样保留成灰色。
+- 新版 `scan.ts#enhancePixels`：
+  1. 亮度 `L`；1/4 降采样 + **最大值滤波（灰度膨胀）+ 盒式模糊** 估计局部「纸面亮度」`B`（最大值滤波取周围最亮的纸面像素，不会被文字拉低；可跟随阴影/光照缓慢变化），再双线性插值回原尺寸；
+  2. 阴影归一化 `ratio = L / B`：`ratio ≥ 0.86 → 255`（纸面含阴影统一纯白）、`ratio ≤ 0.38 → 0`（笔画压黑）、中间线性 + gamma 1.25 加深；
+  3. **USM 反锐化掩模**（半径 1px，amount 1.0）强化笔画边缘；`≥246` 直接置 255 去纸纹灰噪；
+  4. 去彩色手写改用更宽松的彩度/饱和度判定（chroma ≥ 18、sat ≥ 0.16，深蓝/深红笔也能去掉），并与背景估计解耦（先按原始彩色像素算背景，再掩掉彩色像素为白，避免阴影中的淡蓝纸底被漂白后抬高背景、反而在周围留下灰斑）；
+  5. 关闭去手写时，彩色大块内容（照片/色块）按原灰度保留，不被误当阴影漂白。
+- 真实三页化学卷重跑：白底占比 90%+、平均亮度 242、耗时 ~0.7s/页；黑色/铅笔手写与印刷字同色，无法靠颜色安全区分（保留，避免误删印刷字）。
+
+### 14.3 Word 导出以「原题裁剪图」呈现，不再转文字
+- 导出服务按每道题的 `sourceImageId + cropBox` 用 sharp 裁剪扫描增强图（外扩 1.5%、最长边 1400、JPEG 90）；`docx.ts` 在存在题目图时**只插入图片**，不再输出 OCR 题干/选项文字（坐标图、仪器图、选项排版原样保留）；历史无图题兜底仍走文字。答案/解析/知识点照常输出，多行解析拆段排版。
+- 导出预览同步：有裁剪图的题显示「原题图（不转文字）」。
+
+### 14.4 拍一次 → 人工确认 → 自动产出「原题文档 + 解析文档」
+- 新页面 `StudyDocsScreen`（确认页保存后自动进入）：
+  1. 对每道未生成过解析的题，调用 DeepSeek 视觉模型（带上按题目框裁出的原题图）生成 `answer/analysis/knowledgePoints` 并写回题目（已有解析则复用；真实 AI 约 2~3s/题）；DeepSeek API 本身不提供联网搜索能力，因此由视觉模型直接看图解题（图中仪器/坐标图/选项可读），不使用 OCR 转写文字；
+  2. 生成两份 Word：`STEM_ONLY`（原题文档：仅原题图）+ `FULL`（解析文档：原题图 + 【答案】+【解析】+【知识点】），存 `exports/` 并写入导出记录；
+  3. 下载到本机缓存，页面提供两个「打开 / 分享」按钮（可保存到文件/发微信），失败可重试。
+- 移动端 `study_docs_ready / study_docs_failed / batch_confirmed` 事件写入 client devlog。
+
+### 14.5 删除「AI 文档调节」功能
+- 移除错题集页的入口按钮、`DocumentEditorScreen` / `documentsApi` 与路由注册；后端删除 `modules/documents`（doc 快照 / ai-edit propose/apply/undo/redo）与对应测试；`modules/index.ts` 不再注册 documents。（`shared` 中旧 document 类型暂留但无引用。）
+
+### 14.6 LITE_MODE 落盘持久化（重启不再丢错题集）
+- `server.ts#buildLiteApp`：用户 / 文件记录 / 错题集与题目 / 导出任务快照到 `<LITE_DATA_DIR>/db.json`（各内存 store 支持 `initial/onChange`，120ms 防抖 + 临时文件原子 rename；`onClose` 落盘）；重启后自动恢复。隔离端口冒烟：注册→上传→存题→DeepSeek 解析→导出两份 docx→重启服务→错题集/解析/导出记录全部保留。

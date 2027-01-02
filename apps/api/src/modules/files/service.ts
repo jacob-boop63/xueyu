@@ -194,9 +194,11 @@ export function buildKey(userId: string, mimeType: string): string {
   return `u/${userId}/${day}/${randomUUID()}.${ext}`;
 }
 
-/** 内存文件存储（测试 / 无 DB 环境冒烟用；真实环境用 PrismaFileStore） */
-export function createMemoryFileStore(): FileStore {
+/** 内存文件存储（测试 / 无 DB 环境冒烟用；LITE 模式可传入 initial/onChange 落盘持久化） */
+export function createMemoryFileStore(opts: { initial?: FileRecord[]; onChange?: (files: FileRecord[]) => void } = {}): FileStore {
   const map = new Map<string, FileRecord>();
+  for (const f of opts.initial ?? []) map.set(f.id, { ...f, createdAt: new Date(f.createdAt) });
+  const changed = () => opts.onChange?.([...map.values()]);
   return {
     async create(data) {
       const rec: FileRecord = {
@@ -209,6 +211,7 @@ export function createMemoryFileStore(): FileStore {
         createdAt: new Date(),
       };
       map.set(rec.id, rec);
+      changed();
       return rec;
     },
     async findById(id) {
@@ -216,12 +219,14 @@ export function createMemoryFileStore(): FileStore {
     },
     async deleteById(id) {
       map.delete(id);
+      changed();
     },
     async updateMeta(id, meta) {
       const cur = map.get(id);
       if (!cur) throw AppError.notFound("文件不存在");
       const next: FileRecord = { ...cur, ...meta };
       map.set(id, next);
+      changed();
       return next;
     },
   };

@@ -18,15 +18,15 @@
 | 9 | 可导出 .docx 并分享/保存 | ✅（后端）/ ⚠️（真机分享） | 四种模板生成真实 zip/docx，测试解压 `word/document.xml` 断言内容；`ExportJob` 记录 + 私有 S3 + 5 分钟预签名下载 + 越权 404；移动端导出预览/模板/选项/下载/系统分享面板/导出记录。expo-sharing 真机面板未验证 |
 | 10 | README 包含本地运行、部署、环境变量、OCR/AI 配置、Mock 模式、已知限制 | ✅ | 见 `README.md`：快速开始、Docker、生产部署（云服务器 + Caddy）、环境变量表、多 Provider（DeepSeek/Qwen-OCR/GLM-4V/…）、Mock 模式、已知限制、ADR |
 | 11 | 关键流程有 loading、错误处理、重试；禁止用假数据冒充真实结果 | ✅ | 每个页面有 loading / ErrorBanner+重试；统一错误格式（`code/message/details/requestId`）；Mock 结果在响应 `mode=mock` + UI 黄条「模拟结果」双标注；AI/OCR 失败降级 Mock 时写入 `warnings`；安全测试 `security.test.ts` 7 个 |
-| 12 | 不破坏模块化扩展能力，错题集作为第一个学习模块接入 | ✅ | 后端 `modules/index.ts` 注册表（auth/files/ocr/collections/ai/documents/export + health）；移动端 `moduleRegistry.ts` + `SCREEN_COMPONENTS`；`packages/shared` 提供类型/Zod/纯函数；新模块 = 加目录 + 注册一行 |
+| 12 | 不破坏模块化扩展能力，错题集作为第一个学习模块接入 | ✅ | 后端 `modules/index.ts` 注册表（auth/files/ocr/collections/ai/export + health）；移动端 `moduleRegistry.ts` + `SCREEN_COMPONENTS`；`packages/shared` 提供类型/Zod/纯函数；新模块 = 加目录 + 注册一行 |
 
 ## 自动化测试统计（本机已运行）
 
 | 包 | 测试文件 | 用例数 | 结果 |
 |---|---|---|---|
 | `packages/shared` | 6（题号检测 24 / 合并 10 / 密码与 schema 4 / 裁剪框 5 / 相似度 10 / 图像适配 9） | 63 | ✅ 全部通过 |
-| `apps/api` | 10（基础 22 / OCR 13 / 错题集 8 / AI 16 / 文档 18 / 导出 10 / 安全 7 / LITE 2 / 扫描 7 / 调试日志 2） | 107 | ✅ 全部通过 |
-| **合计** | | **170** | ✅ |
+| `apps/api` | 9（基础 22 / OCR 13 / 错题集 8 / AI 16 / 导出 12 / 安全 7 / LITE 2 / 扫描 7 / 调试日志 2） | 91 | ✅ 全部通过 |
+| **合计** | | **154** | ✅ |
 
 > 注：上表为 v0.5.0 时点数字（v0.3.0 时 shared 50 + api 101 = 151；v0.4.0 为 164；v0.5.0 新增切题噪声/标题/跨页 4 个 + 调试日志 2 个）。
 

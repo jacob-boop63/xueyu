@@ -364,9 +364,29 @@ export type MemoryQuestionStore = QuestionStore & {
   getQuestions: () => Map<string, QuestionRecord>;
 };
 
-export function createMemoryQuestionStore(): MemoryQuestionStore {
+export interface MemoryQuestionStoreOptions {
+  /** 从磁盘快照恢复错题集/题目（LITE 持久化） */
+  initial?: { collections?: CollectionRecord[]; questions?: QuestionRecord[] };
+  /** 数据变更回调（LITE 持久化写盘用） */
+  onChange?: (snapshot: { collections: CollectionRecord[]; questions: QuestionRecord[] }) => void;
+}
+
+export function createMemoryQuestionStore(opts: MemoryQuestionStoreOptions = {}): MemoryQuestionStore {
   const collections = new Map<string, CollectionRecord>();
   const questions = new Map<string, QuestionRecord>();
+  for (const c of opts.initial?.collections ?? []) {
+    collections.set(c.id, { ...c, createdAt: new Date(c.createdAt), updatedAt: new Date(c.updatedAt) });
+  }
+  for (const q of opts.initial?.questions ?? []) {
+    questions.set(q.id, {
+      ...q,
+      createdAt: new Date(q.createdAt),
+      updatedAt: new Date(q.updatedAt),
+      aiGeneratedAt: q.aiGeneratedAt ? new Date(q.aiGeneratedAt) : null,
+    });
+  }
+  const changed = () =>
+    opts.onChange?.({ collections: [...collections.values()], questions: [...questions.values()] });
   const extra = {
     latestAiLog: null as { questionId: string; before: QuestionRecord } | null,
     aiLogs: [] as AiEditLogRecord[],
@@ -396,6 +416,7 @@ export function createMemoryQuestionStore(): MemoryQuestionStore {
         updatedAt: now,
       };
       collections.set(c.id, c);
+      changed();
       return c;
     },
     async findCollection(id) {
@@ -415,22 +436,26 @@ export function createMemoryQuestionStore(): MemoryQuestionStore {
         updatedAt: new Date(),
       };
       collections.set(id, next);
+      changed();
       return next;
     },
     async deleteCollection(id) {
       collections.delete(id);
       for (const [qid, q] of questions) if (q.collectionId === id) questions.delete(qid);
+      changed();
     },
     async bumpVersion(id) {
       const cur = collections.get(id)!;
       const next = { ...cur, version: cur.version + 1, updatedAt: new Date() };
       collections.set(id, next);
+      changed();
       return next;
     },
     async createQuestion(data) {
       const now = new Date();
       const q: QuestionRecord = { id: `q_${randomUUID().slice(0, 8)}`, ...data, createdAt: now, updatedAt: now };
       questions.set(q.id, q);
+      changed();
       return q;
     },
     async findQuestion(id) {
@@ -450,10 +475,12 @@ export function createMemoryQuestionStore(): MemoryQuestionStore {
       }
       const next = { ...cur, ...patch, updatedAt: new Date() } as QuestionRecord;
       questions.set(id, next);
+      changed();
       return next;
     },
     async deleteQuestion(id) {
       questions.delete(id);
+      changed();
     },
     async countQuestions(collectionId) {
       return [...questions.values()].filter((q) => q.collectionId === collectionId).length;

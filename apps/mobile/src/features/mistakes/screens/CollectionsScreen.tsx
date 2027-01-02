@@ -257,18 +257,11 @@ export function CollectionsScreen({ navigation }: Props) {
         </ScrollView>
 
         {activeId ? (
-          <View style={{ flexDirection: "row", gap: spacing.sm, marginBottom: spacing.md }}>
+          <View style={{ marginBottom: spacing.md }}>
             <PrimaryButton
-              title="AI 文档调节"
-              variant="ghost"
-              onPress={() => navigation.navigate("MistakesDocumentEditor", { collectionId: activeId })}
-              style={{ flex: 1 }}
-            />
-            <PrimaryButton
-              title="导出 Word"
+              title="导出 Word（原题文档 / 解析文档）"
               variant="ghost"
               onPress={() => navigation.navigate("MistakesExport", { collectionId: activeId })}
-              style={{ flex: 1 }}
             />
           </View>
         ) : null}

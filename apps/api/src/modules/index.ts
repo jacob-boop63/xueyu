@@ -4,7 +4,6 @@ import { filesRoutes } from "./files/routes.js";
 import { ocrRoutes } from "./ocr/routes.js";
 import { collectionsRoutes } from "./collections/routes.js";
 import { aiRoutes } from "./ai/routes.js";
-import { documentsRoutes } from "./documents/routes.js";
 import { exportRoutes } from "./export/routes.js";
 import { devRoutes } from "./dev/routes.js";
 
@@ -38,7 +37,6 @@ const MODULES: LearningModuleRegistration[] = [
   { name: "ocr", prefix: "/ocr", register: ocrRoutes },
   { name: "collections", prefix: "", register: collectionsRoutes },
   { name: "ai", prefix: "", register: aiRoutes },
-  { name: "documents", prefix: "", register: documentsRoutes },
   { name: "export", prefix: "", register: exportRoutes },
   // 开发者日志通道（调试）：手机端上报操作/网络日志 + 读取日志尾部；生产环境自动禁用（404）
   { name: "dev", prefix: "/dev", register: devRoutes },

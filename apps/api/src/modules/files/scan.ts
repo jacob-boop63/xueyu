@@ -1,12 +1,15 @@
 import sharp from "sharp";
 
 /**
- * 文档扫描预处理（拍照 → 纸页边缘检测裁切 → 灰度/对比度/锐化增强 → JPEG）。
+ * 文档扫描预处理（拍照 → 纸页边缘检测裁切 → 去手写/去阴影/白底/锐化增强 → JPEG）。
  *
  * 目标：在送给 DeepSeek 视觉 OCR 之前，把「随手拍的照片」尽量变成「扫描件」：
  *   1) 按 EXIF 自动摆正（sharp.rotate() 无参）+ 可选手动旋转
  *   2) 自动检测纸页四个角（Otsu 阈值 + 最大亮连通域 + 极值角点），透视矫正裁切
- *   3) 灰度化 + 归一化对比度 + 锐化
+ *   3) 去彩色手写（红笔/蓝笔/荧光笔漂白）
+ *   4) 去阴影 + 纯白背景：局部背景（大窗盒式模糊）估计光照不均，按 像素/局部背景 归一化，
+ *      背景（含阴影/灰底）统一压到纯白 255，笔画压深
+ *   5) 文字笔画边缘增强：USM 反锐化掩模（小半径）让笔画边缘更锐利
  * 任何一步检测不到合理纸页时都安全降级：不裁切，仅做摆正 + 增强，绝不让流程失败。
  */
 
@@ -384,8 +387,9 @@ function laplacianVariance(gray: Buffer, w: number, h: number): number {
 }
 
 /**
- * 去彩色手写：把高饱和度的彩色像素（红笔/蓝笔/荧光笔等）漂白。
- * 印刷体黑字与纸张都是低饱和度，不会被误伤；灰色彩色印刷（如彩色底纹）饱和度低也会保留。
+ * 去彩色手写：把带颜色的笔迹（红笔批改、蓝笔/蓝黑中性笔、荧光笔、彩色记号笔等）漂白。
+ * 印刷体黑字与纸张都是低彩度（chroma 小），不会被误伤；极暗近黑像素保底保留。
+ * 比旧版更宽松：深蓝/深红笔迹（mx 较低）也能识别，饱和度门槛从 0.38 降到 0.16。
  * @returns 被漂白的像素占比
  */
 function removeColoredInk(rgb: Buffer, w: number, h: number): number {
@@ -398,18 +402,207 @@ function removeColoredInk(rgb: Buffer, w: number, h: number): number {
     const b = rgb[o + 2]!;
     const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
     const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
-    // 饱和度高（彩色）+ 足够亮（不是深色印刷字）→ 判为彩色笔迹，漂白为纸白
-    if (mx > 55 && mx - mn > 45) {
-      const sat = (mx - mn) / mx;
-      if (sat > 0.38) {
-        rgb[o] = 255;
-        rgb[o + 1] = 255;
-        rgb[o + 2] = 255;
-        removed += 1;
-      }
+    const chroma = mx - mn;
+    if (chroma < 18 || mx < 30) continue;
+    const sat = chroma / mx;
+    // 有一定彩度且饱和度足够 → 判为彩色笔迹，漂白为纸白（纸底反光/淡色噪点 chroma 很小，不会触发）
+    if (sat >= 0.16) {
+      rgb[o] = 255;
+      rgb[o + 1] = 255;
+      rgb[o + 2] = 255;
+      removed += 1;
     }
   }
   return total > 0 ? removed / total : 0;
+}
+
+/** 浮点灰度盒式模糊（积分图，O(N)，与半径无关）；用于平滑背景估计与小半径 USM 模糊 */
+function boxBlurFloat(src: Float32Array, w: number, h: number, radius: number): Float32Array {
+  const r = Math.max(1, Math.round(radius));
+  const stride = w + 1;
+  const integral = new Float64Array(stride * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let rowSum = 0;
+    const rowOff = (y + 1) * stride;
+    const prevOff = y * stride;
+    for (let x = 0; x < w; x++) {
+      rowSum += src[y * w + x]!;
+      integral[rowOff + x + 1] = integral[prevOff + x + 1]! + rowSum;
+    }
+  }
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h - 1, y + r);
+    const top = y0 * stride;
+    const bot = (y1 + 1) * stride;
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(w - 1, x + r);
+      const sum =
+        integral[bot + x1 + 1]! - integral[top + x1 + 1]! - integral[bot + x0]! + integral[top + x0]!;
+      out[y * w + x] = sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+    }
+  }
+  return out;
+}
+
+/** 可分离滑动窗口最大值（灰度膨胀）：估计纸面亮度时取局部最亮值，避免被墨迹/阴影拉低 */
+function maxFilterFloat(src: Float32Array, w: number, h: number, radius: number): Float32Array {
+  const r = Math.max(1, Math.round(radius));
+  const tmp = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(w - 1, x + r);
+      for (let xx = x0; xx <= x1; xx++) {
+        const v = src[y * w + xx]!;
+        if (v > m) m = v;
+      }
+      tmp[y * w + x] = m;
+    }
+  }
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(h - 1, y + r);
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      for (let yy = y0; yy <= y1; yy++) {
+        const v = tmp[yy * w + x]!;
+        if (v > m) m = v;
+      }
+      out[y * w + x] = m;
+    }
+  }
+  return out;
+}
+
+/** 灰度图盒式模糊（u8 版，用于 USM 的小半径平滑） */
+function boxBlurGray(src: Uint8Array, w: number, h: number, radius: number): Uint8Array {
+  const f = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) f[i] = src[i]!;
+  const b = boxBlurFloat(f, w, h, radius);
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) out[i] = Math.round(b[i]!);
+  return out;
+}
+
+/**
+ * 扫描增强核心（灰度 + 去阴影/纯白底 + 笔画边缘增强）。
+ * 输入 RGB（已去彩色手写），输出与原图同尺寸的 3 通道灰度像素（R=G=B，便于 JPEG 编码与前端显示）。
+ *
+ * 算法：
+ * 1) 亮度 L = 0.299R+0.587G+0.114B
+ * 2) 局部纸面亮度（背景）B 估计：
+ *    - 1/4 降采样 → 最大值滤波（灰度膨胀）取局部最亮像素（纸面，不会被文字/线条拉低）
+ *      → 盒式模糊平滑 → 双线性插值回原分辨率；阴影/光照不均会缓慢变化，被 B 跟随
+ * 3) 阴影归一化：ratio = L / B（纸张哪怕在阴影/灰底里 ratio≈1；墨迹明显 <1）
+ *    - ratio ≥ 0.86 → 255（背景统一纯白，不再是灰色）
+ *    - ratio ≤ 0.38 → 0（笔画压黑）
+ *    - 中间线性拉伸 + gamma 1.25 加深笔画
+ * 4) USM 反锐化掩模（小半径 1px）：out = norm + k*(norm - blur(norm))，强化笔画边缘
+ * 5) ≥246 的像素直接置 255，去掉纸纹/JPEG 灰噪
+ */
+function enhancePixels(rgb: Buffer, w: number, h: number, removeInk: boolean): { buffer: Buffer; inkRemoved: number } {
+  const n = w * h;
+  const gray = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 3;
+    gray[i] = Math.round(0.299 * rgb[o]! + 0.587 * rgb[o + 1]! + 0.114 * rgb[o + 2]!);
+  }
+
+  // ---- 局部纸面亮度（背景）估计 ----
+  const f = 4;
+  const sw = Math.max(2, Math.floor(w / f));
+  const sh = Math.max(2, Math.floor(h / f));
+  const small = new Float32Array(sw * sh);
+  for (let sy = 0; sy < sh; sy++) {
+    for (let sx = 0; sx < sw; sx++) {
+      let sum = 0;
+      let cnt = 0;
+      for (let dy = 0; dy < f; dy++) {
+        const yy = sy * f + dy;
+        if (yy >= h) break;
+        for (let dx = 0; dx < f; dx++) {
+          const xx = sx * f + dx;
+          if (xx >= w) break;
+          sum += gray[yy * w + xx]!;
+          cnt += 1;
+        }
+      }
+      small[sy * sw + sx] = sum / Math.max(cnt, 1);
+    }
+  }
+  const rMax = Math.max(2, Math.round(Math.min(w, h) / f / 38));
+  const bgSmall = boxBlurFloat(maxFilterFloat(small, sw, sh, rMax), sw, sh, 4);
+  const bg = new Float32Array(n);
+  for (let y = 0; y < h; y++) {
+    const gy = Math.min(sh - 1, Math.max(0, (y + 0.5) / f - 0.5));
+    const y0 = Math.floor(gy);
+    const y1 = Math.min(sh - 1, y0 + 1);
+    const fy = gy - y0;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.min(sw - 1, Math.max(0, (x + 0.5) / f - 0.5));
+      const x0 = Math.floor(gx);
+      const x1 = Math.min(sw - 1, x0 + 1);
+      const fx = gx - x0;
+      const v00 = bgSmall[y0 * sw + x0]!;
+      const v10 = bgSmall[y0 * sw + x1]!;
+      const v01 = bgSmall[y1 * sw + x0]!;
+      const v11 = bgSmall[y1 * sw + x1]!;
+      bg[y * w + x] = (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
+    }
+  }
+
+  const WHITE_LEVEL = 0.86;
+  const BLACK_LEVEL = 0.38;
+  const GAMMA = 1.25;
+  const norm = new Uint8Array(n);
+  let inkRemovedCount = 0;
+  for (let i = 0; i < n; i++) {
+    const o = i * 3;
+    const r = rgb[o]!;
+    const g = rgb[o + 1]!;
+    const b = rgb[o + 2]!;
+    const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const chroma = mx - mn;
+    // 去彩色手写：基于原始彩色像素判定，直接输出纯白。不能在背景估计之前把 RGB 漂白，
+    // 否则阴影里的淡蓝纸底会变成白点、抬高局部背景估计，反而把周围阴影压成灰斑。
+    if (removeInk && chroma >= 18 && mx >= 30 && chroma / mx >= 0.16) {
+      norm[i] = 255;
+      inkRemovedCount += 1;
+      continue;
+    }
+    // 关闭去手写时，彩色大块内容（照片/色块/图表填充）不走阴影归一化，按原灰度保留，避免被漂白
+    if (!removeInk && chroma >= 28) {
+      norm[i] = gray[i]!;
+      continue;
+    }
+    const ratio = gray[i]! / Math.max(1, bg[i]!);
+    let v = (ratio - BLACK_LEVEL) / (WHITE_LEVEL - BLACK_LEVEL);
+    if (v <= 0) norm[i] = 0;
+    else if (v >= 1) norm[i] = 255;
+    else norm[i] = Math.round(255 * Math.pow(v, GAMMA));
+  }
+
+  // 笔画边缘增强（USM）
+  const soft = boxBlurGray(norm, w, h, 1);
+  const AMOUNT = 1.0;
+  const out = Buffer.alloc(n * 3);
+  for (let i = 0; i < n; i++) {
+    let v = norm[i]! + AMOUNT * (norm[i]! - soft[i]!);
+    if (v < 0) v = 0;
+    else if (v > 255) v = 255;
+    if (v >= 246) v = 255; // 背景纯白
+    const o = i * 3;
+    out[o] = v;
+    out[o + 1] = v;
+    out[o + 2] = v;
+  }
+  return { buffer: out, inkRemoved: n > 0 ? inkRemovedCount / n : 0 };
 }
 
 /**
@@ -487,9 +680,11 @@ export async function scanDocument(input: Buffer, opts: ScanOptions = {}): Promi
     quality = { ok: true, blurScore: 0, brightness: 0, reason: null };
   }
 
-  // 2.6) 去彩色手写（在裁切/增强前的 RGB 上做；只漂白高饱和彩色笔迹）
+  // 2.6) 去彩色手写：
+  // - 开启扫描增强时，去手写并入 enhancePixels（基于原始彩色像素判定，避免漂白点抬高背景估计产生灰斑）
+  // - 不增强时（enhance=false）直接漂白后输出彩色 JPEG
   let inkRemoved = 0;
-  if (doRemoveInk) {
+  if (!doEnhance && doRemoveInk) {
     try {
       inkRemoved = Math.round(removeColoredInk(bounded.data, srcW, srcH) * 1000) / 1000;
     } catch {
@@ -553,12 +748,20 @@ export async function scanDocument(input: Buffer, opts: ScanOptions = {}): Promi
     }
   }
 
-  // 4) 扫描增强（灰度 + 对比度归一化 + 锐化）+ 输出 JPEG
-  let pipe = sharp(processed, { raw: { width: outW, height: outH, channels: 3 } });
+  // 4) 扫描增强（去彩色手写 + 灰度 + 去阴影纯白底 + 笔画边缘增强）+ 输出 JPEG
+  let outPixels = processed;
   if (doEnhance) {
-    pipe = pipe.greyscale().normalise().sharpen({ sigma: 1.1 });
+    try {
+      const enhanced = enhancePixels(processed, outW, outH, doRemoveInk);
+      outPixels = enhanced.buffer;
+      inkRemoved = Math.round(enhanced.inkRemoved * 1000) / 1000;
+    } catch {
+      outPixels = processed;
+    }
   }
-  const out = await pipe.jpeg({ quality: 86 }).toBuffer({ resolveWithObject: true });
+  const out = await sharp(outPixels, { raw: { width: outW, height: outH, channels: 3 } })
+    .jpeg({ quality: 88 })
+    .toBuffer({ resolveWithObject: true });
 
   return {
     buffer: out.data,
