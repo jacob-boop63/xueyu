@@ -13,11 +13,15 @@ import type { StorageAdapter } from "../../adapters/storage/types.js";
 import { S3StorageAdapter } from "../../adapters/storage/s3.js";
 import type { AiAdapter, AiTaskImage } from "../../adapters/ai/types.js";
 import { buildAiAdapters } from "../../adapters/ai/openai-compatible.js";
+import { buildSearchAdapter } from "../../adapters/search/index.js";
+import { SearchService } from "../search/service.js";
 import { AnswerAiService, MockAiAdapter } from "./service.js";
 
 const generateSchema = z.object({
   /** true = 忽略缓存强制重新生成 */
   regenerate: z.boolean().optional(),
+  /** 是否联网搜题库（缺省按服务端配置 SEARCH_IN_ANSWER；传 false 可单次关闭） */
+  search: z.boolean().optional(),
 });
 
 const applySchema = z.object({
@@ -79,11 +83,21 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
     return adapters[0] ?? null;
   };
 
+  // 联网搜题库（可选）：未配置 SEARCH_API_KEY 时 searchService.configured=false，解析自动跳过联网
+  const searchAdapter = app.searchAdapter !== undefined ? app.searchAdapter : buildSearchAdapter(app.config.search);
+  const searchService = new SearchService(searchAdapter, {
+    timeoutMs: app.config.search.timeoutMs,
+    topK: app.config.search.topK,
+  });
+
   const answerAi = new AnswerAiService({
     resolveAdapter: resolveByTask,
     mockAdapter: new MockAiAdapter(),
     allowFallback: true,
     retries: 1,
+    searchService,
+    searchTopK: app.config.search.topK,
+    searchInAnswer: app.config.search.inAnswer,
   });
 
   const auth = { preHandler: [app.authenticate] };
@@ -129,7 +143,11 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
 
     // 有题目裁剪图时随请求发给视觉模型（图形/公式材料不丢；失败自动退回纯文本）
     const questionImage = await loadQuestionImage(files, request.user.sub, q);
-    const generated = await answerAi.generateAnswerAnalysis(q, { regenerate: body.regenerate, image: questionImage });
+    const generated = await answerAi.generateAnswerAnalysis(q, {
+      regenerate: body.regenerate,
+      image: questionImage,
+      ...(body.search === false ? { search: false } : {}),
+    });
     // 记录本次生成对应的题干哈希（采纳时写入，用于缓存失效判断）
     qstore.setAiInputHash?.(id, inputHash);
 
@@ -163,6 +181,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       durationMs: generated.durationMs,
       cached: generated.cached,
       warnings: generated.warnings,
+      search: generated.search,
       result: generated.analysis,
     });
 

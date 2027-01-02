@@ -1,13 +1,16 @@
 import { z } from "zod";
 import type { AiAdapter, AiAdapterResult, AiTaskImage, AiTaskInput } from "../../adapters/ai/types.js";
+import type { SearchOutput } from "../../adapters/search/types.js";
 import {
   ANSWER_ANALYSIS_JSON_SHAPE,
   buildAnswerSystemPrompt,
   buildAnswerUserPrompt,
   extractJsonObject,
+  type WebSearchRef,
 } from "../../adapters/ai/prompts.js";
 import { AppError } from "../../lib/errors.js";
 import type { QuestionRecord } from "../collections/service.js";
+import { buildQuestionSearchQuery } from "../search/query.js";
 
 /**
  * 答案解析结构化输出的 Zod 校验（与 shared AnswerAnalysis 对齐）。
@@ -23,6 +26,18 @@ const answerAnalysisSchema = z.object({
 
 export type AnswerAnalysisValidated = z.infer<typeof answerAnalysisSchema>;
 
+/** 本次解析的联网搜题信息（用于日志/排查；不包含搜索 API Key） */
+export interface GeneratedSearchInfo {
+  provider: string;
+  query: string;
+  resultCount: number;
+  durationMs: number;
+  cached: boolean;
+  results: Array<{ title: string; url: string; siteName: string | null }>;
+  /** 搜题失败时的错误说明（失败不影响模型自身解题） */
+  error?: string;
+}
+
 export interface GeneratedAnswerAnalysis {
   analysis: AnswerAnalysisValidated;
   /** mock = 模拟结果；real = 真实模型 */
@@ -33,6 +48,15 @@ export interface GeneratedAnswerAnalysis {
   /** 是否命中缓存（同一题干 + 同一模型 + 未要求重新生成） */
   cached: boolean;
   warnings: string[];
+  /** 本次解析是否联网搜题（以及搜到的参考来源列表） */
+  search?: GeneratedSearchInfo;
+}
+
+/** 联网搜索服务的最小依赖形状（与 SearchService 兼容，便于测试注入假实现） */
+export interface SearchLike {
+  configured: boolean;
+  provider?: string;
+  search(query: string, opts?: { count?: number }): Promise<SearchOutput>;
 }
 
 export interface AnswerAiServiceOptions {
@@ -44,6 +68,12 @@ export interface AnswerAiServiceOptions {
   allowFallback?: boolean;
   /** 调用失败重试次数（不含首次），默认 1 */
   retries?: number;
+  /** 联网搜题库服务（未配置 / null 时跳过联网） */
+  searchService?: SearchLike | null;
+  /** 每次搜题取前 N 条参考结果（默认 5） */
+  searchTopK?: number;
+  /** 是否在生成答案解析时自动联网搜题（默认 true；仍需 searchService.configured=true） */
+  searchInAnswer?: boolean;
 }
 
 /** 答案解析 AI 服务：编排 多 Provider 选择 + 重试 + 结构化校验 + 缓存判断 + 降级标注 */
@@ -67,7 +97,7 @@ export class AnswerAiService {
 
   async generateAnswerAnalysis(
     q: QuestionRecord,
-    opts: { regenerate?: boolean; image?: AiTaskImage | null } = {},
+    opts: { regenerate?: boolean; image?: AiTaskImage | null; search?: boolean } = {},
   ): Promise<GeneratedAnswerAnalysis> {
     const started = Date.now();
     const warnings: string[] = [];
@@ -75,12 +105,47 @@ export class AnswerAiService {
     let mock = false;
     const image = opts.image ?? null;
 
+    // ---- 联网搜题库（可选）：仅在真实模型可用且启用时执行；失败只记 warning，不阻断解题 ----
+    let searchInfo: GeneratedSearchInfo | undefined;
+    let webSearch: { provider?: string; query: string; results: WebSearchRef[] } | undefined;
+    const searchSvc = this.opts.searchService;
+    if (adapter && opts.search !== false && this.opts.searchInAnswer !== false && searchSvc?.configured) {
+      const query = buildQuestionSearchQuery(q);
+      if (query) {
+        try {
+          const out = await searchSvc.search(query, { count: this.opts.searchTopK });
+          const refs = out.results.slice(0, this.opts.searchTopK ?? 5);
+          searchInfo = {
+            provider: out.provider,
+            query: out.query,
+            resultCount: out.results.length,
+            durationMs: out.durationMs,
+            cached: out.cached === true,
+            results: refs.map((r) => ({ title: r.title.slice(0, 100), url: r.url, siteName: r.siteName ?? null })),
+          };
+          if (refs.length > 0) webSearch = { provider: out.provider, query: out.query, results: refs };
+        } catch (e) {
+          const reason = e instanceof Error ? e.message.slice(0, 120) : "未知错误";
+          warnings.push(`联网搜题暂不可用（已改用模型自身知识解答）：${reason}`);
+          searchInfo = {
+            provider: searchSvc.provider ?? "unknown",
+            query,
+            resultCount: 0,
+            durationMs: 0,
+            cached: false,
+            results: [],
+            error: reason,
+          };
+        }
+      }
+    }
+
     // 缓存判断：已有解析 + 非重新生成 + 题干未变（service 层在调用前比较 cacheKey）
     // 这里只负责「如果 q 标记了 aiModel 且缓存键一致」由 routes 决定，见 isCacheValid
     const taskInput: AiTaskInput = {
       taskType: "ANSWER_ANALYSIS",
       task: "answer",
-      system: buildAnswerSystemPrompt(q.subject ?? undefined),
+      system: buildAnswerSystemPrompt(q.subject ?? undefined, { webSearch: Boolean(webSearch) }),
       user: buildAnswerUserPrompt({
         questionNumber: q.questionNumber,
         stem: q.stem,
@@ -89,6 +154,7 @@ export class AnswerAiService {
         questionType: q.questionType,
         errorReason: q.errorReason,
         hasImage: Boolean(image),
+        ...(webSearch ? { webSearch } : {}),
       }),
       jsonSchemaHint: ANSWER_ANALYSIS_JSON_SHAPE,
       ...(image ? { images: [image] } : {}),
@@ -150,6 +216,7 @@ export class AnswerAiService {
         durationMs: Date.now() - started,
         cached: false,
         warnings,
+        ...(searchInfo ? { search: searchInfo } : {}),
       };
     }
 
@@ -165,6 +232,7 @@ export class AnswerAiService {
       durationMs: Date.now() - started,
       cached: false,
       warnings,
+      ...(searchInfo ? { search: searchInfo } : {}),
     };
   }
 }

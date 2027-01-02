@@ -14,7 +14,7 @@ export const ANSWER_ANALYSIS_JSON_SHAPE = `{
   "solutionSteps": ["步骤1", "步骤2", "步骤3"]
 }`;
 
-export function buildAnswerSystemPrompt(subjectHint?: string): string {
+export function buildAnswerSystemPrompt(subjectHint?: string, opts: { webSearch?: boolean } = {}): string {
   return [
     `你是一名耐心细致的中小学/高中学科老师，负责为「错题集」中的题目写出参考答案与解析。`,
     `必须只输出一个合法 JSON 对象，不要输出 markdown 代码块或任何解释文字。`,
@@ -25,10 +25,21 @@ export function buildAnswerSystemPrompt(subjectHint?: string): string {
     `- analysis 用中文，条理清晰，尽量给出思路转折点。`,
     `- knowledgePoints 1~4 个，简洁（如「二次函数最值」「配方法」）。`,
     `- solutionSteps 每步一句话，按顺序。`,
+    opts.webSearch
+      ? `- 若用户消息提供了【联网搜题参考】，请先核对参考网页是否与本题是同一道题（题干、选项、图形/数值一致）：一致时优先采用其标准答案与解析思路，但必须独立复核；若只是相似题、题干或选项不一致、或来源明显不可靠，必须忽略，以题目本身为准，严禁照抄无关内容。`
+      : "",
+    opts.webSearch ? `- 不要编造参考来源或链接，也不要在解析中大段复制参考摘要原文。` : "",
     subjectHint ? `- 科目参考：${subjectHint}。` : "",
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+export interface WebSearchRef {
+  title: string;
+  url: string;
+  snippet: string;
+  siteName?: string | null;
 }
 
 export function buildAnswerUserPrompt(input: {
@@ -41,6 +52,8 @@ export function buildAnswerUserPrompt(input: {
   rawOcrText?: string | null;
   /** 是否随请求附带了题目图片（扫描增强图按题目框裁剪的题面） */
   hasImage?: boolean;
+  /** 联网搜题参考结果（可能为空） */
+  webSearch?: { provider?: string; query: string; results: WebSearchRef[] };
 }): string {
   const lines: string[] = [];
   lines.push("请为下面这道错题生成参考答案与解析：");
@@ -58,6 +71,19 @@ export function buildAnswerUserPrompt(input: {
   if (input.errorReason) lines.push(`【学生错因记录】${input.errorReason}`);
   if (input.hasImage) {
     lines.push("【题目图片】见附图（扫描后的原题裁剪图，可能包含图形、图表、公式等材料；若文字题干与图片不一致，以图片为准）");
+  }
+  const refs = input.webSearch?.results ?? [];
+  if (input.webSearch && refs.length > 0) {
+    lines.push("");
+    lines.push(
+      `【联网搜题参考】用搜索词「${input.webSearch.query}」搜到前 ${Math.min(refs.length, 5)} 条网页结果${input.webSearch.provider ? `（来自 ${input.webSearch.provider} 搜索）` : ""}。` +
+        `这些结果仅作参考，可能有错、不完整或只是相似题：请先核对题干与选项是否与本题一致，一致时参考其标准答案与解析并独立复核；不一致请直接忽略，严禁照抄无关内容。`,
+    );
+    refs.slice(0, 5).forEach((r, i) => {
+      const site = r.siteName ? `（${r.siteName}）` : "";
+      const snippet = r.snippet.replace(/\s+/g, " ").trim().slice(0, 260);
+      lines.push(`${i + 1}. ${r.title.slice(0, 80)}${site}${snippet ? `\n   摘要：${snippet}` : ""}`);
+    });
   }
   return lines.join("\n");
 }

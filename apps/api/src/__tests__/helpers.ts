@@ -5,6 +5,7 @@ import type { UserRecord } from "../modules/auth/service.js";
 import type { FileStore } from "../modules/files/service.js";
 import type { StorageAdapter } from "../adapters/storage/types.js";
 import type { OcrAdapter } from "../adapters/ocr/types.js";
+import type { SearchAdapter } from "../adapters/search/types.js";
 import { createMemoryQuestionStore } from "../modules/collections/service.js";
 import { createMemoryExportJobStore } from "../modules/export/service.js";
 
@@ -113,6 +114,8 @@ export interface BuildTestAppOptions {
   aiAdapters?: import("../adapters/ai/types.js").AiAdapter[];
   /** 注入存储适配器（LITE_MODE 本地存储测试用） */
   storage?: StorageAdapter;
+  /** 注入联网搜索适配器（缺省 null = 明确关闭，避免单测误调真实搜索 API） */
+  searchAdapter?: SearchAdapter | null;
   /**
    * 是否允许使用 process.env 里的真实 AI/OCR 配置（仅 E2E 冒烟用）。
    * 默认 false：强制 AI_PROVIDER=mock / OCR_PROVIDER=mock，
@@ -129,7 +132,7 @@ export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyIn
     // 默认清掉本机 .env 带来的 AI_*/OCR_* Provider 配置（@prisma/client 导入时会读 .env），
     // 让单测只依赖显式注入的假适配器；需要真实联调时传 useRealProvidersFromEnv: true。
     for (const k of Object.keys(env)) {
-      if (/^(AI_|OCR_)/.test(k) && !k.startsWith("AI_DOC")) delete env[k];
+      if (/^(AI_|OCR_|SEARCH_)/.test(k) && !k.startsWith("AI_DOC")) delete env[k];
     }
   }
   const config = loadConfig({
@@ -149,6 +152,7 @@ export function buildTestApp(extra: BuildTestAppOptions = {}): Promise<FastifyIn
     aiAdapters: extra.aiAdapters,
     questionStore: createMemoryQuestionStore(),
     exportJobStore: createMemoryExportJobStore(),
+    searchAdapter: extra.searchAdapter ?? null,
   };
   return buildApp(opts);
 }

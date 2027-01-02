@@ -7,6 +7,7 @@ import type { OcrAdapter } from "../adapters/ocr/types.js";
 import type { QuestionStore } from "../modules/collections/service.js";
 import type { AiAdapter } from "../adapters/ai/types.js";
 import type { ExportJobStore } from "../modules/export/service.js";
+import type { SearchAdapter } from "../adapters/search/types.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -35,6 +36,8 @@ declare module "fastify" {
     aiAdapters?: AiAdapter[];
     /** 可注入：导出任务存储（测试/无 DB 冒烟用；默认 Prisma） */
     exportJobStore?: ExportJobStore;
+    /** 可注入：联网搜索适配器（测试/无 Key 冒烟用；null=显式关闭；未注入时按配置构建） */
+    searchAdapter?: SearchAdapter | null;
   }
 }
 

@@ -71,6 +71,23 @@ const ENV_SCHEMA = z.object({
   DEV_LOG_DIR: z.string().optional(),
   /** GET /api/v1/dev/logs 读取口令（请求头 x-dev-key） */
   DEV_LOG_KEY: z.string().default("xueyu-dev"),
+
+  // ---------- 联网搜题库（可选；不配置则跳过联网，只靠模型自身知识解题） ----------
+  /**
+   * 搜索 Provider：auto（默认，配置了 SEARCH_API_KEY 即启用「博查」）| bocha | tavily | serper | searxng | off
+   * 推荐 bocha（博查 AI 搜索，中文题库/教育站覆盖好，deepseek 官方联网搜索供应方）。
+   */
+  SEARCH_PROVIDER: z.string().default("auto"),
+  /** 搜索 API Key（博查在 https://open.bochaai.com 获取；tavily/serper 填各自 key） */
+  SEARCH_API_KEY: z.string().default(""),
+  /** 可选：覆盖搜索服务地址（自建/代理；searxng 必填如 http://127.0.0.1:8080；博查缺省 https://api.bochaai.com） */
+  SEARCH_BASE_URL: z.string().optional(),
+  /** 每次搜题取前 N 条结果（1~10，默认 5） */
+  SEARCH_TOP_K: z.coerce.number().int().min(1).max(10).default(5),
+  /** 搜索请求超时（毫秒，默认 8000） */
+  SEARCH_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+  /** 生成答案解析时是否自动联网搜题（默认 true；未配置搜索 API 时自动跳过） */
+  SEARCH_IN_ANSWER: z.enum(["true", "false"]).default("true"),
 });
 
 export type ProviderConfig = { name: string; baseUrl: string; apiKey: string; model: string; timeoutMs?: number; lowDetail?: boolean };
@@ -102,6 +119,15 @@ export interface AppConfig {
   devLogDir: string | null;
   /** 读取调试日志的口令（x-dev-key） */
   devLogKey: string;
+  /** 联网搜题库（provider=auto 且无 key 时视为未启用） */
+  search: {
+    provider: string;
+    apiKey: string;
+    baseUrl?: string;
+    topK: number;
+    timeoutMs: number;
+    inAnswer: boolean;
+  };
 }
 
 /**
@@ -202,6 +228,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
               ? null
               : "var/devlog",
     devLogKey: e.DEV_LOG_KEY,
+    search: {
+      provider: e.SEARCH_PROVIDER,
+      apiKey: e.SEARCH_API_KEY,
+      baseUrl: e.SEARCH_BASE_URL && e.SEARCH_BASE_URL.trim() ? e.SEARCH_BASE_URL.trim() : undefined,
+      topK: e.SEARCH_TOP_K,
+      timeoutMs: e.SEARCH_TIMEOUT_MS,
+      inAnswer: e.SEARCH_IN_ANSWER === "true",
+    },
   };
 }
 

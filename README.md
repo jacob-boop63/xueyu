@@ -352,3 +352,36 @@ npx eas-cli build -p ios --profile production    # iOS 需 Apple 开发者签名
 
 ### 14.6 LITE_MODE 落盘持久化（重启不再丢错题集）
 - `server.ts#buildLiteApp`：用户 / 文件记录 / 错题集与题目 / 导出任务快照到 `<LITE_DATA_DIR>/db.json`（各内存 store 支持 `initial/onChange`，120ms 防抖 + 临时文件原子 rename；`onClose` 落盘）；重启后自动恢复。隔离端口冒烟：注册→上传→存题→DeepSeek 解析→导出两份 docx→重启服务→错题集/解析/导出记录全部保留。
+
+## 15. 联网搜题库 API 接入（v0.7.0，服务端功能；APK 0.6.0 无需重装）
+
+### 15.1 选型：博查（Bocha AI 搜索）为默认，另支持 Tavily / Serper / SearXNG
+- **为什么选博查**：面向 AI/LLM 的中文搜索 API（DeepSeek 官方联网搜索供应方），中文题库/教育站（菁优网、组卷网、百度教育等）覆盖与摘要质量好；返回按网页结构化结果 + 长摘要 `summary`，适合直接喂给解析模型；国内直连（本机实测 `api.bochaai.com` 可达，无 Key 返回 401）。
+- 注册：打开 https://open.bochaai.com 领取 API Key（有免费额度）→ 在 `.env` 增加一行 `SEARCH_API_KEY=sk-...` → 重启 API 即启用（`SEARCH_PROVIDER` 默认 `auto`，有 Key 自动选用博查）。
+- 其他可选 Provider（`SEARCH_PROVIDER` 显式指定）：`tavily`（Tavily Search，含 answer 摘要）、`serper`（Google SERP，`gl=cn`）、`searxng`（自建/内部实例，需 `SEARCH_BASE_URL`，免 Key、质量取决于上游）。`off` 关闭。
+
+### 15.2 配置项（`.env`）
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `SEARCH_PROVIDER` | `auto` | `auto`（有 `SEARCH_API_KEY` 用 bocha）/ `bocha` / `tavily` / `serper` / `searxng` / `off` |
+| `SEARCH_API_KEY` | 空 | 搜索 API Key（博查/Tavily/Serper）；只存在服务端，绝不返回客户端或写日志 |
+| `SEARCH_BASE_URL` | 空 | 可选：代理/自建地址（博查缺省 `https://api.bochaai.com`；searxng 必填） |
+| `SEARCH_TOP_K` | `5` | 每次搜题取前 N 条结果（1~10） |
+| `SEARCH_TIMEOUT_MS` | `8000` | 搜索超时（毫秒） |
+| `SEARCH_IN_ANSWER` | `true` | 生成答案解析时是否自动联网搜题 |
+
+### 15.3 接入解析流程（`AnswerAiService`）
+1. **生成搜索词**（`modules/search/query.ts#buildQuestionSearchQuery`）：优先题干（去掉开头题号/序号），题干为空时用选项文本兜底；截取前 90 字并追加「答案 解析」偏向命中题库解析页；完全无文字（纯图片且未留 OCR 草稿）时跳过联网。
+2. **搜索**（`SearchService`）：调用 Provider（topK=5、超时 8s）；相同查询 30 分钟内存缓存，不重复消耗额度。
+3. **注入 prompt**：`buildAnswerUserPrompt` 追加【联网搜题参考】块（标题/站点/每条 ≤260 字摘要），system prompt 要求模型「先核对是否同题：题干/选项/图形一致才参考其答案并独立复核；相似题或不可靠来源必须忽略，严禁照抄」；题目图片仍作为最终依据。
+4. **失败降级**：搜索超时/Key 无效/额度用尽只写 warning（「联网搜题暂不可用（已改用模型自身知识解答）」），不影响解析主流程；AI 为 mock 时不发起搜索；单次请求可传 `search:false` 关闭。
+5. **可观测**：`ai_answer` devlog 增加 `search`（provider/query/resultCount/durationMs/cached/results 前 5 条标题+URL）；搜索接口调用写 `web_search` 日志。
+
+### 15.4 路由（需登录）
+- `GET /api/v1/search/status` → `{ configured, provider, topK, timeoutMs, inAnswer }`
+- `POST /api/v1/search` `{ query, count? }` → `{ provider, query, results: [{ title, url, snippet, siteName, publishedAt }], summary, durationMs, cached }`（未配置时 400 并提示如何配置）
+- 排查示例（本机）：`curl -X POST http://127.0.0.1:3000/api/v1/search -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"query":"为测定空气中氧气的含量 答案 解析","count":5}'`
+
+### 15.5 测试
+- 新增 `apps/api/src/__tests__/search.test.ts` 11 个用例：博查请求/鉴权/参数/解析与错误处理、SearXNG 解析、Provider 解析与缺 Key 报错、搜题关键词清洗、SearchService 缓存与次数限制、解析服务注入参考/搜索失败降级/mock 不搜索、`/search` 路由（未配置 400、未登录 401、已配置返回结果）与答案解析自动联网联动。
+- `apps/api/vitest.config.ts` 将单测超时放宽到 20s（本机并行跑 bcrypt/图片处理时默认 5s 偶发抖动）。
